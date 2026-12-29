@@ -64,6 +64,7 @@ The comparison on other aspects, such as per-request speed or hardware requireme
 
 - [Installation](#installation)
 - [Example: Indexing and Searching a Document Collection](#example-indexing-and-searching-a-document-collection)
+- [Deployment](#deployment)
 - [Dev set-up and contributing](#contributing-to-this-repo-and-development-setup)
 - [Contact and Support](#contact-and-support)
 
@@ -220,6 +221,81 @@ Further guides and tutorials can be found in the [DEMO folder](./DEMO/) of this 
 - [AI agents in ClassifAI](./DEMO/ai_agent_hooks.ipynb)
   - Utilise the premade RAG hook to perform AI agent tasks with the `VectorStore`.
 - (more demos to come soon)
+
+## Deployment
+
+### Qdrant + OpenRouter deployment example
+
+The repository includes [DEMO/qdrant_deployment.py](./DEMO/qdrant_deployment.py), which
+connects to an existing Qdrant collection, embeds query text client-side through
+`OpenRouterVectoriser`, and starts the FastAPI server with the built-in search UI.
+
+Prerequisites:
+
+- A Qdrant collection with vectors compatible with the configured embedding model.
+- A read-only Qdrant API key and the collection name/vector name.
+- OpenRouter API key and the embedding model matching the stored vector space.
+- Optional extras installed:
+
+```bash
+uv sync --extra qdrant --extra openrouter
+# or:
+pip install "classifai[qdrant,openrouter]"
+```
+
+Configure the variables documented in `.env.template` (via your shell, secret manager,
+or deployment platform). The main settings are:
+
+| Variable | Purpose |
+|---|---|
+| `QDRANT_URL`, `QDRANT_API_KEY` | Qdrant Cloud endpoint and read-only API key |
+| `QDRANT_COLLECTION`, `QDRANT_VECTOR_NAME` | Collection and named vector to search (`isco08_large`, `combined_embedding` by default) |
+| `QDRANT_MAX_N_RESULTS`, `QDRANT_TIMEOUT` | Result cap (default `100`) and request timeout |
+| `QDRANT_LABEL_FIELD`, `QDRANT_TEXT_FIELD`, `QDRANT_METADATA_FIELDS` | Payload mapping (`code`, `combined`, `__id__,title,level` by default) |
+| `OPENROUTER_API_KEY`, `OPENROUTER_BASE_URL`, `OPENROUTER_EMBEDDING_MODEL` | OpenRouter client-side embedding settings |
+| `OPENROUTER_EMBEDDING_PATH`, `OPENROUTER_EMBEDDING_DIMENSIONS`, `OPENROUTER_EMBEDDING_EXTRA_BODY`, `OPENROUTER_EXTRA_HEADERS` | Optional OpenRouter endpoint/request formatting |
+| `QDRANT_ENDPOINT_NAME` | API path/UI endpoint name (defaults to `QDRANT_COLLECTION`) |
+| `API_HOST`, `API_PORT`, `API_LOG_LEVEL` | Server bind address (default `127.0.0.1:8000`) and log level |
+| `SERVER_MAX_QUERY_LENGTH` | Maximum search query length in the UI and API (default `1000` characters) |
+
+Run the example:
+
+```bash
+uv run --extra qdrant --extra openrouter python DEMO/qdrant_deployment.py
+```
+
+Then open:
+
+- **Search UI:** `http://127.0.0.1:8000/`
+- **Swagger API docs:** `http://127.0.0.1:8000/docs`
+- **Search API:** `POST http://127.0.0.1:8000/<endpoint_name>/search`
+
+Example API request:
+
+```bash
+curl -X POST "http://127.0.0.1:8000/isco08_large/search?n_results=5" \
+  -H "Content-Type: application/json" \
+  -d '{"entries":[{"id":"1","query":"woodworking machine operator"}]}'
+```
+
+The built-in UI accepts occupation keywords or a short job description, shows a
+character counter, and caps input at `SERVER_MAX_QUERY_LENGTH` both in the browser
+(`maxlength`) and in server-side Pydantic validation (HTTP 422 if exceeded). Results
+are rendered with escaped DOM text content and show rank, `code`, score, metadata
+(`__id__`, `title`, `level`), and the retrieved document text. Reverse search and
+embed endpoints remain available only for local/other vector store backends.
+
+**Security note:** the built-in server and UI have no authentication or rate limiting
+and bind to loopback (`127.0.0.1`) by default. For shared or production deployment,
+put the service behind an authenticated TLS reverse proxy/API gateway, restrict
+network access, apply rate/payload limits, and inject all credentials from a secret
+manager. Set `API_HOST=0.0.0.0` only inside a controlled container/network. Before
+go-live, run a calibration query against the collection (for example, a woodworking
+query should return `code = "7523"`) to verify the query embedding matches the stored
+vector space.
+
+For local CSV/parquet vector stores, [DEMO/general_workflow_serve.py](./DEMO/general_workflow_serve.py)
+remains available as a deployment example.
 
 ## Contributing to this repo and development Setup
 
