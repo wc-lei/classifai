@@ -85,6 +85,7 @@ class QdrantConfig:
         payload_mapping (QdrantPayloadMapping): Payload-to-output column mapping.
         timeout (float): Request timeout in seconds.
         prefer_grpc (bool): Whether to prefer gRPC in the Qdrant client.
+        max_n_results (int): Upper bound applied to the number of results requested from Qdrant.
     """
 
     url: str
@@ -94,8 +95,9 @@ class QdrantConfig:
     payload_mapping: QdrantPayloadMapping = field(default_factory=QdrantPayloadMapping)
     timeout: float = 30.0
     prefer_grpc: bool = False
+    max_n_results: int = 100
 
-    def __post_init__(self) -> None:
+    def __post_init__(self) -> None:  # noqa: C901
         """Validate connection, collection, and mapping settings."""
         if not isinstance(self.url, str) or not self.url.strip():
             raise ConfigurationError("Qdrant url must be a non-empty string.", context={"vectoriser": "qdrant"})
@@ -106,6 +108,13 @@ class QdrantConfig:
             )
         if not isinstance(self.api_key, str) or not self.api_key.strip():
             raise ConfigurationError("Qdrant api_key must be a non-empty string.", context={"vectoriser": "qdrant"})
+        api_key = self.api_key.strip()
+        if _contains_disallowed_key_chars(api_key):
+            raise ConfigurationError(
+                "Qdrant api_key must not contain whitespace or control characters.",
+                context={"vectoriser": "qdrant"},
+            )
+        object.__setattr__(self, "api_key", api_key)
         for field_name, value in (
             ("collection_name", self.collection_name),
             ("vector_name", self.vector_name),
@@ -130,6 +139,11 @@ class QdrantConfig:
                 "Qdrant prefer_grpc must be a boolean.",
                 context={"vectoriser": "qdrant", "prefer_grpc": self.prefer_grpc},
             )
+        if isinstance(self.max_n_results, bool) or not isinstance(self.max_n_results, int) or self.max_n_results < 1:
+            raise ConfigurationError(
+                "Qdrant max_n_results must be an integer >= 1.",
+                context={"vectoriser": "qdrant", "max_n_results": self.max_n_results},
+            )
 
     @classmethod
     def from_env(cls) -> QdrantConfig:
@@ -137,8 +151,9 @@ class QdrantConfig:
 
         Required variables are ``QDRANT_URL`` and ``QDRANT_API_KEY``. Optional
         variables are ``QDRANT_COLLECTION``, ``QDRANT_VECTOR_NAME``,
-        ``QDRANT_TIMEOUT``, ``QDRANT_PREFER_GRPC``, ``QDRANT_LABEL_FIELD``,
-        ``QDRANT_TEXT_FIELD``, and ``QDRANT_METADATA_FIELDS`` (comma-separated
+        ``QDRANT_TIMEOUT``, ``QDRANT_PREFER_GRPC``, ``QDRANT_MAX_N_RESULTS``,
+        ``QDRANT_LABEL_FIELD``, ``QDRANT_TEXT_FIELD``, and
+        ``QDRANT_METADATA_FIELDS`` (comma-separated
         ``output_column=payload_field`` entries or bare payload fields).
         """
         missing = [name for name in ("QDRANT_URL", "QDRANT_API_KEY") if not os.environ.get(name)]
@@ -151,11 +166,20 @@ class QdrantConfig:
         timeout_raw = os.environ.get("QDRANT_TIMEOUT", "30")
         try:
             timeout = float(timeout_raw)
-        except (TypeError, ValueError) as e:
+        except (TypeError, ValueError):
             raise ConfigurationError(
                 "QDRANT_TIMEOUT must be a number.",
                 context={"qdrant_timeout": timeout_raw},
-            ) from e
+            ) from None
+
+        max_n_results_raw = os.environ.get("QDRANT_MAX_N_RESULTS", "100")
+        try:
+            max_n_results = int(str(max_n_results_raw).strip())
+        except (TypeError, ValueError):
+            raise ConfigurationError(
+                "QDRANT_MAX_N_RESULTS must be an integer.",
+                context={"QDRANT_MAX_N_RESULTS": max_n_results_raw},
+            ) from None
 
         prefer_grpc = _parse_bool(
             "QDRANT_PREFER_GRPC",
@@ -176,7 +200,13 @@ class QdrantConfig:
             payload_mapping=payload_mapping,
             timeout=timeout,
             prefer_grpc=prefer_grpc,
+            max_n_results=max_n_results,
         )
+
+
+def _contains_disallowed_key_chars(value: str) -> bool:
+    """Return True if a credential contains whitespace or control characters."""
+    return any(char.isspace() or not char.isprintable() for char in value)
 
 
 def _parse_bool(name: str, value: str) -> bool:

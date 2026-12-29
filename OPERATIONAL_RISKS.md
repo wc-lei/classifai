@@ -48,7 +48,7 @@
 
 - **What can happen:** `get_server` / `get_router` / `run_server` expose search, embed, and reverse-search endpoints with no authentication, authorization, rate limiting, request-size caps, or per-request result caps. `run_server` defaults to `127.0.0.1`, but operators commonly bind `0.0.0.0` for containers or shared deployments.
 - **Operational impact:** anyone who can reach the service can run embedding calls (costly for cloud vectorisers), submit large query batches, and read the entire knowledgebase through search/reverse-search results.
-- **Existing controls:** loopback default; FastAPI generated schema/docs; input dataclass validation rejects malformed/duplicate IDs; host and port parameters are explicit.
+- **Existing controls:** loopback default; FastAPI generated schema/docs; input dataclass validation rejects malformed/duplicate IDs; host and port parameters are explicit; server request models cap entries at 1000 and search `n_results` at 1000; Qdrant searches additionally cap results by `QDRANT_MAX_N_RESULTS` and collection point count and request only mapped payload fields.
 - **Residual risk:** no built-in access control or quota enforcement.
 - **Required before deployment:** put the service behind an authenticated API gateway/reverse proxy, restrict network egress/ingress, enforce request body and `n_results`/`max_n_results` caps, add rate limiting, disable or protect `/docs`/`/openapi.json` where appropriate, and use TLS.
 
@@ -168,13 +168,13 @@
 
 - **What can happen:** `QdrantVectorStore` depends synchronously on the configured Qdrant Cloud collection for every search. There is no local parquet/numpy fallback when Qdrant is unavailable, rate-limited, re-indexing, or misconfigured.
 - **Operational impact:** search outage; failed classifications/evaluations; user-facing errors during Qdrant maintenance or connectivity issues.
-- **Existing controls:** explicit `QdrantConfig` validation, fail-fast collection/named-vector validation at startup, bounded timeout configuration, structured `ExternalServiceError`/`ConfigurationError` mappings.
+- **Existing controls:** explicit `QdrantConfig` validation, fail-fast collection/named-vector validation at startup, bounded timeout configuration, configurable `QDRANT_MAX_N_RESULTS` cap (default 100), collection point-count cap, payload-field filtering, structured `ExternalServiceError`/`ConfigurationError` mappings.
 - **Recommended controls:** monitor Qdrant health/query latency; configure retries/backoff and timeout budgets at the service layer; document incident/rollback procedures; consider a local fallback store or cached results for critical pipelines; restrict `n_results` and request rates.
 
 ### OPS-20 — Qdrant endpoint/API-key secret handling (P1)
 
 - **What can happen:** `QDRANT_URL` and `QDRANT_API_KEY` identify a cloud collection; misconfiguration, logging, or leakage permits unauthorised read/search access or denial via quota use. The URL also embeds tenant-specific infrastructure information.
-- **Existing controls:** both values are environment-driven, not hardcoded; API key fields are excluded from dataclass repr and redacted from Qdrant error messages; read-only collection access is sufficient for search.
+- **Existing controls:** both values are environment-driven, not hardcoded; API keys are stripped/validated against whitespace and control characters, excluded from dataclass repr, and redacted (including escaped representations) from error messages; read-only collection access is sufficient for search; JSON config parsing errors omit raw env values and suppress chained parser documents.
 - **Recommended controls:** store keys in a secret manager, restrict environment/log access, rotate keys, use least-privilege/read-only Qdrant tokens, enforce HTTPS, avoid committing `.env`, and review deployment logs for accidental key exposure.
 
 ### OPS-21 — Query-embedding compatibility with existing 3072-dim vectors (P1)

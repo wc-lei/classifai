@@ -49,16 +49,17 @@ class DummyVectoriser(VectoriserBase):
         )
 
 
-def make_collection_info(size: int = 4, vectors: dict | None = None):
+def make_collection_info(size: int = 4, vectors: dict | None = None, points_count: int = 619):
     """Create a minimal CollectionInfo-like object."""
     if vectors is None:
         vectors = {"combined_embedding": SimpleNamespace(size=size, distance="Cosine")}
     return SimpleNamespace(
+        points_count=points_count,
         config=SimpleNamespace(
             params=SimpleNamespace(
                 vectors=vectors,
             )
-        )
+        ),
     )
 
 
@@ -204,7 +205,7 @@ class TestQdrantVectorStoreSearch:
         assert kwargs["query"] == pytest.approx([0.1, 0.2, 0.3, 0.4])
         assert kwargs["using"] == "combined_embedding"
         assert kwargs["limit"] == 2
-        assert kwargs["with_payload"] is True
+        assert kwargs["with_payload"] == ["code", "combined", "__id__", "title", "level"]
         assert kwargs["with_vectors"] is False
 
         assert store.vectoriser.calls == [["woodworking"]]
@@ -311,6 +312,62 @@ class TestQdrantVectorStoreSearch:
         with pytest.raises(DataValidationError, match="n_results"):
             store.search(query, n_results=0)
 
+    def test_search_clamps_n_results_to_config_max(self, qdrant_mocks):
+        """Requested results should be capped by QdrantConfig.max_n_results."""
+        client, _, _ = qdrant_mocks
+        client.query_points.return_value = SimpleNamespace(points=[])
+        store = QdrantVectorStore(
+            config=QdrantConfig(
+                url="https://example.qdrant.io",
+                api_key="readonly-secret-key",
+                max_n_results=10,
+            ),
+            vectoriser=DummyVectoriser(dimension=4),
+            quiet_mode=True,
+        )
+        query = VectorStoreSearchInput({"id": ["q1"], "query": ["woodworking"]})
+
+        store.search(query, n_results=500)
+
+        _, kwargs = client.query_points.call_args
+        assert kwargs["limit"] == 10
+
+    def test_search_clamps_n_results_to_collection_points_count(self, qdrant_mocks):
+        """Requested results should be capped by the collection's points_count."""
+        client, _, _ = qdrant_mocks
+        client.get_collection.return_value = make_collection_info(points_count=3)
+        client.query_points.return_value = SimpleNamespace(points=[])
+        store = QdrantVectorStore(
+            config=make_config(),
+            vectoriser=DummyVectoriser(dimension=4),
+            quiet_mode=True,
+        )
+        query = VectorStoreSearchInput({"id": ["q1"], "query": ["woodworking"]})
+
+        store.search(query, n_results=50)
+
+        _, kwargs = client.query_points.call_args
+        assert kwargs["limit"] == 3
+
+    def test_search_qdrant_error_redacts_escaped_api_key(self, qdrant_mocks):
+        """Redaction should cover plain and escaped representations of the API key."""
+        client, _, _ = qdrant_mocks
+        api_key = 'sec"ret\\key'
+        client.query_points.side_effect = RuntimeError(f"failure {api_key} / {api_key!r}")
+        store = QdrantVectorStore(
+            config=make_config(api_key=api_key),
+            vectoriser=DummyVectoriser(dimension=4),
+            quiet_mode=True,
+        )
+        query = VectorStoreSearchInput({"id": ["q1"], "query": ["woodworking"]})
+
+        with pytest.raises(ExternalServiceError) as exc_info:
+            store.search(query, n_results=1)
+
+        assert api_key not in str(exc_info.value)
+        assert repr(api_key) not in str(exc_info.value)
+        assert exc_info.value.__cause__ is None
+
 
 class TestQdrantVectorStoreUnsupportedOperations:
     """Unsupported operations and server endpoint tests."""
@@ -361,6 +418,19 @@ class TestQdrantVectorStoreUnsupportedOperations:
         assert entry["__id__"] == "7523"
         assert entry["rank"] == 1
         assert entry["score"] == pytest.approx(0.91)
+
+    def test_server_rejects_n_results_above_cap(self, qdrant_store):
+        """The server should reject n_results above its configured maximum."""
+        store, _ = qdrant_store
+        app = get_server([store], ["isco08_large"])
+
+        with TestClient(app) as test_client:
+            response = test_client.post(
+                "/isco08_large/search?n_results=1001",
+                json={"entries": [{"id": "q1", "query": "woodworking"}]},
+            )
+
+        assert response.status_code == 422
 
     def test_evaluation_accepts_qdrant_store(self, qdrant_store):
         """Evaluation should accept a QdrantVectorStore as a search backend."""

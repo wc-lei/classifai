@@ -64,6 +64,35 @@ class TestOpenRouterVectoriserInitialization:
             OpenRouterVectoriser(model_name=None, api_key="key")
         with pytest.raises(ConfigurationError, match="API key is required"):
             OpenRouterVectoriser(model_name="model", api_key=None)
+        with pytest.raises(ConfigurationError, match="must not contain whitespace"):
+            OpenRouterVectoriser(model_name="model", api_key="bad key")
+        with pytest.raises(ConfigurationError, match="must not contain whitespace"):
+            OpenRouterVectoriser(model_name="model", api_key="bad\nkey")
+
+    @patch("classifai.vectorisers.openrouter.check_deps")
+    @patch("httpx.Client")
+    def test_init_strips_api_key_whitespace(self, mock_client_cls, mock_check_deps):
+        """Leading/trailing API key whitespace should be stripped before use."""
+        OpenRouterVectoriser(model_name="model", api_key="  key  ")
+
+        _, call_kwargs = mock_client_cls.call_args
+        assert call_kwargs["headers"]["Authorization"] == "Bearer key"
+
+    @patch("classifai.vectorisers.openrouter.check_deps")
+    @patch("httpx.Client")
+    def test_invalid_json_env_does_not_include_raw_value_in_context(
+        self, mock_client_cls, mock_check_deps, monkeypatch
+    ):
+        """JSON parse errors should not leak the raw env value or chain the parser exception."""
+        monkeypatch.setenv("OPENROUTER_EMBEDDING_EXTRA_BODY", '{"token": "secret-value"')
+
+        with pytest.raises(ConfigurationError) as exc_info:
+            OpenRouterVectoriser(model_name="model", api_key="key")
+
+        error = exc_info.value
+        assert "secret-value" not in str(error)
+        assert "secret-value" not in repr(error.context)
+        assert error.__cause__ is None
 
     def test_init_reads_environment_values(self, monkeypatch):
         """Constructor should read OpenRouter settings from environment variables."""

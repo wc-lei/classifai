@@ -95,6 +95,11 @@ class QdrantVectorStore(VectorStoreBase):
         self.batch_size = batch_size
         self.hooks = {} if hooks is None else hooks
         self.meta_data = dict.fromkeys(config.payload_mapping.metadata_fields, object)
+        mapping = config.payload_mapping
+        self._required_payload_fields = list(
+            dict.fromkeys([mapping.label_field, mapping.text_field, *mapping.metadata_fields.values()])
+        )
+        self.points_count: int | None = None
 
         check_deps(["qdrant-client"], extra="qdrant")
         from qdrant_client import QdrantClient  # type: ignore
@@ -114,14 +119,26 @@ class QdrantVectorStore(VectorStoreBase):
                     "cause_type": type(e).__name__,
                     "cause_message": self._redact(str(e)),
                 },
-            ) from e
+            ) from None
 
         self.vector_size = self._validate_collection_and_vector()
 
     def _redact(self, message: str) -> str:
-        """Remove the API key from an error message if present."""
+        """Remove the API key and its escaped representations from an error message."""
         api_key = self.config.api_key
-        return message.replace(api_key, "***") if api_key else message
+        if not api_key:
+            return str(message)
+        escaped = api_key.replace("\\", "\\\\").replace('"', '\\"')
+        variants = {
+            api_key,
+            repr(api_key),
+            repr(api_key)[1:-1],
+            escaped,
+        }
+        redacted = str(message)
+        for variant in sorted((variant for variant in variants if variant), key=len, reverse=True):
+            redacted = redacted.replace(variant, "***")
+        return redacted
 
     def _validate_collection_and_vector(self) -> int:
         """Verify the configured collection and named vector exist and return vector size."""
@@ -135,7 +152,11 @@ class QdrantVectorStore(VectorStoreBase):
                     "cause_type": type(e).__name__,
                     "cause_message": self._redact(str(e)),
                 },
-            ) from e
+            ) from None
+
+        raw_points_count = self._get_value(collection_info, "points_count")
+        if isinstance(raw_points_count, int) and not isinstance(raw_points_count, bool) and raw_points_count >= 0:
+            self.points_count = raw_points_count
 
         params = self._extract_vector_params(collection_info)
         if params is None:
@@ -242,14 +263,20 @@ class QdrantVectorStore(VectorStoreBase):
         return query_vectors
 
     def _query_qdrant(self, vector: np.ndarray, n_results: int, query_id: str) -> list[Any]:
-        """Run one Qdrant similarity query and return scored points."""
+        """Run one bounded Qdrant similarity query and return scored points."""
+        effective_limit = min(n_results, self.config.max_n_results)
+        if self.points_count is not None:
+            effective_limit = min(effective_limit, self.points_count)
+        if effective_limit < 1:
+            return []
+
         try:
             response = self.client.query_points(
                 collection_name=self.config.collection_name,
                 query=vector.tolist(),
                 using=self.config.vector_name,
-                limit=n_results,
-                with_payload=True,
+                limit=effective_limit,
+                with_payload=self._required_payload_fields,
                 with_vectors=False,
             )
         except Exception as e:
@@ -260,10 +287,11 @@ class QdrantVectorStore(VectorStoreBase):
                     "vector_name": self.config.vector_name,
                     "query_id": query_id,
                     "n_results": n_results,
+                    "limit": effective_limit,
                     "cause_type": type(e).__name__,
                     "cause_message": self._redact(str(e)),
                 },
-            ) from e
+            ) from None
 
         if hasattr(response, "points"):
             points = response.points
@@ -335,7 +363,9 @@ class QdrantVectorStore(VectorStoreBase):
 
         Args:
             query (VectorStoreSearchInput): Input queries with unique ids.
-            n_results (int): Number of nearest results to request per query.
+            n_results (int): Number of nearest results to request per query. The
+                effective limit is capped by ``QdrantConfig.max_n_results`` and
+                the collection point count.
             batch_size (int | None): Optional query embedding batch size override.
 
         Returns:

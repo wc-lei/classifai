@@ -27,7 +27,7 @@ class OpenRouterVectoriser(VectoriserBase):
     ``OPENROUTER_EXTRA_HEADERS``).
     """
 
-    def __init__(  # noqa: C901, PLR0913
+    def __init__(  # noqa: C901, PLR0913, PLR0915
         self,
         model_name: str | None = None,
         api_key: str | None = None,
@@ -110,6 +110,12 @@ class OpenRouterVectoriser(VectoriserBase):
                 "OpenRouter API key is required.",
                 context={"vectoriser": "openrouter", "env_var": "OPENROUTER_API_KEY"},
             )
+        api_key = api_key.strip()
+        if _contains_disallowed_key_chars(api_key):
+            raise ConfigurationError(
+                "OpenRouter API key must not contain whitespace or control characters.",
+                context={"vectoriser": "openrouter", "env_var": "OPENROUTER_API_KEY"},
+            )
         if not isinstance(base_url, str) or not base_url.strip().startswith(("http://", "https://")):
             raise ConfigurationError(
                 "OpenRouter base_url must start with http:// or https://.",
@@ -138,7 +144,8 @@ class OpenRouterVectoriser(VectoriserBase):
             raise ConfigurationError("extra_headers must be a dict.", context={"vectoriser": "openrouter"})
 
         self.model_name = model_name.strip()
-        self.base_url = base_url.rstrip("/")
+        self.base_url = base_url.strip().rstrip("/")
+        embeddings_path = embeddings_path.strip()
         self.embeddings_path = embeddings_path if embeddings_path.startswith("/") else f"/{embeddings_path}"
         self.endpoint_url = f"{self.base_url}{self.embeddings_path}"
         self.timeout = float(timeout)
@@ -163,12 +170,29 @@ class OpenRouterVectoriser(VectoriserBase):
         except Exception as e:
             raise ConfigurationError(
                 "Failed to initialise OpenRouter HTTP client.",
-                context={"vectoriser": "openrouter", "cause_type": type(e).__name__, "cause_message": str(e)},
-            ) from e
+                context={
+                    "vectoriser": "openrouter",
+                    "cause_type": type(e).__name__,
+                    "cause_message": self._redact(str(e)),
+                },
+            ) from None
 
     def _redact(self, message: str) -> str:
-        """Remove the API key from an error message if present."""
-        return message.replace(self._api_key, "***") if self._api_key else message
+        """Remove the API key and its escaped representations from an error message."""
+        api_key = self._api_key
+        if not api_key:
+            return str(message)
+        escaped = api_key.replace("\\", "\\\\").replace('"', '\\"')
+        variants = {
+            api_key,
+            repr(api_key),
+            repr(api_key)[1:-1],
+            escaped,
+        }
+        redacted = str(message)
+        for variant in sorted((variant for variant in variants if variant), key=len, reverse=True):
+            redacted = redacted.replace(variant, "***")
+        return redacted
 
     def transform(self, texts: str | list[str]) -> np.ndarray:  # noqa: C901, PLR0912
         """Transform input text(s) into embeddings using the OpenRouter endpoint.
@@ -214,7 +238,7 @@ class OpenRouterVectoriser(VectoriserBase):
                     "cause_type": type(e).__name__,
                     "cause_message": self._redact(str(e)),
                 },
-            ) from e
+            ) from None
 
         try:
             body = response.json()
@@ -228,7 +252,7 @@ class OpenRouterVectoriser(VectoriserBase):
                     "cause_type": type(e).__name__,
                     "cause_message": self._redact(str(e)),
                 },
-            ) from e
+            ) from None
 
         data = body.get("data") if isinstance(body, dict) else None
         if not isinstance(data, list) or len(data) != len(texts):
@@ -297,6 +321,11 @@ class OpenRouterVectoriser(VectoriserBase):
             close()
 
 
+def _contains_disallowed_key_chars(value: str) -> bool:
+    """Return True if a credential contains whitespace or control characters."""
+    return any(char.isspace() or not char.isprintable() for char in value)
+
+
 def _parse_timeout(raw: str) -> float:
     """Parse and validate a timeout environment value."""
     try:
@@ -332,11 +361,15 @@ def _parse_json_object(name: str, raw: str | None) -> dict[str, Any]:
     except (TypeError, ValueError) as e:
         raise ConfigurationError(
             f"{name} must be valid JSON object text.",
-            context={"vectoriser": "openrouter", name: raw},
-        ) from e
+            context={
+                "vectoriser": "openrouter",
+                "env_var": name,
+                "error_position": getattr(e, "pos", None),
+            },
+        ) from None
     if not isinstance(value, dict):
         raise ConfigurationError(
             f"{name} must decode to a JSON object.",
-            context={"vectoriser": "openrouter", name: type(value).__name__},
+            context={"vectoriser": "openrouter", "env_var": name, "decoded_type": type(value).__name__},
         )
     return value

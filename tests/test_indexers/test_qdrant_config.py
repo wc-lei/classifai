@@ -54,9 +54,20 @@ def test_config_validation_errors():
     with pytest.raises(ConfigurationError):
         QdrantConfig(url="https://example.qdrant.io", api_key="")
     with pytest.raises(ConfigurationError):
+        QdrantConfig(url="https://example.qdrant.io", api_key="bad key")
+    with pytest.raises(ConfigurationError):
+        QdrantConfig(url="https://example.qdrant.io", api_key="bad\nkey")
+    with pytest.raises(ConfigurationError):
         QdrantConfig(url="https://example.qdrant.io", api_key="key", timeout=0)
     with pytest.raises(ConfigurationError):
         QdrantConfig(url="https://example.qdrant.io", api_key="key", prefer_grpc="yes")
+    with pytest.raises(ConfigurationError):
+        QdrantConfig(url="https://example.qdrant.io", api_key="key", max_n_results=0)
+
+
+def test_config_strips_api_key_whitespace():
+    """Leading/trailing whitespace around the API key should be stripped."""
+    assert QdrantConfig(url="https://example.qdrant.io", api_key="  key  ").api_key == "key"
 
 
 def test_config_from_env(monkeypatch):
@@ -67,6 +78,7 @@ def test_config_from_env(monkeypatch):
     monkeypatch.setenv("QDRANT_VECTOR_NAME", "combined_embedding")
     monkeypatch.setenv("QDRANT_TIMEOUT", "12.5")
     monkeypatch.setenv("QDRANT_PREFER_GRPC", "true")
+    monkeypatch.setenv("QDRANT_MAX_N_RESULTS", "50")
     monkeypatch.setenv("QDRANT_LABEL_FIELD", "code")
     monkeypatch.setenv("QDRANT_TEXT_FIELD", "combined")
     monkeypatch.setenv("QDRANT_METADATA_FIELDS", "__id__, title=title, level=level")
@@ -79,6 +91,7 @@ def test_config_from_env(monkeypatch):
     assert config.vector_name == "combined_embedding"
     assert config.timeout == 12.5
     assert config.prefer_grpc is True
+    assert config.max_n_results == 50
     assert config.payload_mapping.metadata_fields == {"__id__": "__id__", "title": "title", "level": "level"}
 
 
@@ -104,4 +117,9 @@ def test_config_from_env_invalid_values(monkeypatch):
     monkeypatch.setenv("QDRANT_PREFER_GRPC", "false")
     monkeypatch.setenv("QDRANT_METADATA_FIELDS", "=missing")
     with pytest.raises(ConfigurationError, match="QDRANT_METADATA_FIELDS"):
+        QdrantConfig.from_env()
+
+    monkeypatch.setenv("QDRANT_METADATA_FIELDS", "__id__")
+    monkeypatch.setenv("QDRANT_MAX_N_RESULTS", "not-an-int")
+    with pytest.raises(ConfigurationError, match="QDRANT_MAX_N_RESULTS"):
         QdrantConfig.from_env()

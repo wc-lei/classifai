@@ -40,6 +40,8 @@ from .pydantic_models import (
     convert_search_dataframe_to_pydantic_response,
 )
 
+_MAX_N_RESULTS = 1000
+
 
 def get_router(vector_stores: list[VectorStoreBase], endpoint_names: list[str]) -> APIRouter:
     """Create and return a FastAPI APIRouter with search endpoints.
@@ -303,8 +305,9 @@ def _create_search_endpoint(router: APIRouter | FastAPI, endpoint_name: str, vec
         n_results: Annotated[
             int,
             Query(
-                description="The number of knowledgebase results to return per input query.",
+                description=f"The number of knowledgebase results to return per input query (maximum {_MAX_N_RESULTS}).",
                 ge=1,  # Ensure at least one result is returned
+                le=_MAX_N_RESULTS,
             ),
         ] = 10,
     ) -> SearchResponseBody:

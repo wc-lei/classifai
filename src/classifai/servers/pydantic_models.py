@@ -4,6 +4,8 @@
 import pandas as pd
 from pydantic import BaseModel, Extra, Field
 
+_MAX_REQUEST_ENTRIES = 1000
+
 
 class SearchRequestEntry(BaseModel):
     """Atomic model for a single row of `VectorStore` search method input data (i.e. a single query input).
@@ -24,7 +26,10 @@ class SearchRequestSet(BaseModel):
     i.e. several search query `entries` to be searched in the `VectorStore`.
     """
 
-    entries: list[SearchRequestEntry] = Field(description="Array of search queries to be searched in the VectorStore.")
+    entries: list[SearchRequestEntry] = Field(
+        max_length=_MAX_REQUEST_ENTRIES,
+        description="Array of search queries to be searched in the VectorStore.",
+    )
 
 
 class SearchResponseEntry(BaseModel):
@@ -77,7 +82,10 @@ class ReverseSearchRequestSet(BaseModel):
     i.e. several `VectorStore` row entry labels to be looked up in the `VectorStore`.
     """
 
-    entries: list[ReverseSearchRequestEntry] = Field(description="array of VectorStore row entry labels to look up.")
+    entries: list[ReverseSearchRequestEntry] = Field(
+        max_length=_MAX_REQUEST_ENTRIES,
+        description="array of VectorStore row entry labels to look up.",
+    )
 
 
 class ReverseSearchResponseEntry(BaseModel):
@@ -135,7 +143,8 @@ class EmbedRequestSet(BaseModel):
     """
 
     entries: list[EmbedRequestEntry] = Field(
-        description="array of text entries to be embedded, with their corresponding text and id"
+        max_length=_MAX_REQUEST_ENTRIES,
+        description="array of text entries to be embedded, with their corresponding text and id",
     )
 
 
