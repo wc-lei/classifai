@@ -243,8 +243,8 @@ Prerequisites:
 
 ```bash
 uv sync --extra qdrant --extra openrouter
-# or:
-pip install "classifai[qdrant,openrouter]"
+# or in a Python virtual environment:
+pip install -e ".[qdrant,openrouter]"
 ```
 
 Configure the variables documented in `.env.template` (via your shell, secret manager,
@@ -266,6 +266,77 @@ Run the example:
 
 ```bash
 uv run --extra qdrant --extra openrouter python DEMO/qdrant_deployment.py
+```
+
+### Local Python run without `uv`
+
+If `uv` is not available, use Python's built-in virtual environment and `pip` from
+the repository root. Python >=3.11 is required.
+
+**PowerShell (Windows):**
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install --upgrade pip
+python -m pip install -e ".[qdrant,openrouter]"
+```
+
+If script activation is blocked by PowerShell policy, skip activation and invoke the
+venv Python directly:
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -e ".[qdrant,openrouter]"
+.\.venv\Scripts\python.exe DEMO\qdrant_deployment.py
+```
+
+**Git Bash / macOS / Linux:**
+
+```bash
+python -m venv .venv
+source .venv/Scripts/activate  # Windows Git Bash
+# source .venv/bin/activate   # macOS / Linux
+python -m pip install --upgrade pip
+python -m pip install -e ".[qdrant,openrouter]"
+```
+
+Set the required environment variables listed in `.env.template` (via your shell,
+secret manager, or deployment platform) before starting. For example, in PowerShell:
+
+```powershell
+$env:QDRANT_URL = "https://<your-cluster>.qdrant.io"
+$env:QDRANT_API_KEY = "<readonly-key>"
+$env:QDRANT_COLLECTION = "isco08_large"
+$env:QDRANT_VECTOR_NAME = "combined_embedding"
+$env:OPENROUTER_API_KEY = "<openrouter-key>"
+$env:OPENROUTER_EMBEDDING_MODEL = "openai/text-embedding-3-large"
+$env:OPENROUTER_EMBEDDING_DIMENSIONS = "3072"
+```
+
+Or, in Git Bash/POSIX shells, load a filled-in local `.env` file (git-ignored):
+
+```bash
+set -a
+source .env
+set +a
+```
+
+Then start the deployment:
+
+```bash
+python DEMO/qdrant_deployment.py
+```
+
+The built-in UI is at `http://127.0.0.1:8000/` and Swagger docs are at
+`http://127.0.0.1:8000/docs`.
+
+Without `uv`, run tests and checks directly too:
+
+```bash
+python -m pip install pytest ruff bandit
+python -m pytest tests
+python -m ruff check src tests DEMO/qdrant_deployment.py
+python -m bandit -r src
 ```
 
 Then open:
