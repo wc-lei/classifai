@@ -302,10 +302,11 @@ python -m pip install -e ".[qdrant,openrouter]"
 
 Set the required environment variables listed in `.env.template` (via your shell,
 secret manager, or deployment platform) before starting. The deployment script also
-loads a local `.env` file from the current working directory or repository root
-automatically, without overriding variables already set in the process environment.
-For example, copy `.env.template` to `.env` (git-ignored), fill in the values, and
-run `python DEMO/qdrant_deployment.py`.
+loads the repository-root `.env` file automatically (never the current working
+directory), without overriding variables already set in the process environment;
+only documented `QDRANT_*`, `OPENROUTER_*`, `API_*`, and `SERVER_MAX_QUERY_LENGTH`
+keys are accepted. For example, copy `.env.template` to `.env` (git-ignored) in the
+repository root, fill in the values, and run `python DEMO/qdrant_deployment.py`.
 
 Alternatively, set variables directly in the shell, for example in PowerShell:
 

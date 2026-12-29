@@ -1,9 +1,9 @@
 """Deployment example: serve an existing Qdrant collection with OpenRouter query embeddings.
 
 Run from the repository root after filling the environment variables documented
-in ``.env.template`` (or injecting them via your deployment platform). A local
-``.env`` file in the current working directory or repository root is loaded
-automatically without overriding variables already set in the process environment:
+in ``.env.template`` (or injecting them via your deployment platform). The
+repository-root ``.env`` file is loaded automatically without overriding
+variables already set in the process environment:
 
     uv run --extra qdrant --extra openrouter python DEMO/qdrant_deployment.py
 """
@@ -14,55 +14,56 @@ import logging
 import os
 from pathlib import Path
 
-from classifai.indexers import QdrantVectorStore
-from classifai.servers import run_server
-from classifai.vectorisers import OpenRouterVectoriser
-
 logger = logging.getLogger(__name__)
 
 _MIN_QUOTED_VALUE_LENGTH = 2
+_ALLOWED_ENV_PREFIXES = ("QDRANT_", "OPENROUTER_", "API_")
+_ALLOWED_ENV_KEYS = frozenset({"SERVER_MAX_QUERY_LENGTH"})
 
 
-def _load_dotenv(env_file: Path | None = None) -> None:  # noqa: C901
-    """Load KEY=VALUE entries from a local .env file without overriding existing env vars."""
-    paths = (
-        [env_file]
-        if env_file is not None
-        else [
-            Path.cwd() / ".env",
-            Path(__file__).resolve().parent.parent / ".env",
-        ]
-    )
-    seen: set[Path] = set()
-    for path in paths:
-        if path is None:
+def _is_allowed_env_key(key: str) -> bool:
+    """Return whether an environment variable name is safe for this deployment script."""
+    return key in _ALLOWED_ENV_KEYS or key.startswith(_ALLOWED_ENV_PREFIXES)
+
+
+def _load_dotenv(env_file: Path | None = None) -> Path | None:  # noqa: C901
+    """Load allowed KEY=VALUE entries from a local .env file.
+
+    Defaults to the repository-root ``.env`` (anchored to this script), never the
+    current working directory. Existing process environment variables take precedence.
+
+    Returns:
+        Path | None: The env file path that was loaded, or None when no file exists.
+    """
+    path = env_file if env_file is not None else Path(__file__).resolve().parent.parent / ".env"
+    resolved = path.resolve()
+    if not resolved.is_file():
+        return None
+    try:
+        lines = resolved.read_text(encoding="utf-8-sig").splitlines()
+    except OSError:
+        return None
+    for raw_line in lines:
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
             continue
-        resolved = path.resolve()
-        if resolved in seen or not resolved.is_file():
+        if line.startswith("export "):
+            line = line[len("export ") :].lstrip()
+        if "=" not in line:
             continue
-        seen.add(resolved)
-        try:
-            lines = resolved.read_text(encoding="utf-8-sig").splitlines()
-        except OSError:
+        key, value = line.split("=", 1)
+        key = key.strip()
+        if not key or not all(char.isalnum() or char == "_" for char in key):
             continue
-        for raw_line in lines:
-            line = raw_line.strip()
-            if not line or line.startswith("#"):
-                continue
-            if line.startswith("export "):
-                line = line[len("export ") :].lstrip()
-            if "=" not in line:
-                continue
-            key, value = line.split("=", 1)
-            key = key.strip()
-            if not key or not all(char.isalnum() or char == "_" for char in key):
-                continue
-            value = value.strip()
-            if len(value) >= _MIN_QUOTED_VALUE_LENGTH and value[0] == value[-1] and value[0] in {"'", '"'}:
-                value = value[1:-1]
-            elif " #" in value:
-                value = value.split(" #", 1)[0].rstrip()
-            os.environ.setdefault(key, value)
+        if not _is_allowed_env_key(key):
+            continue
+        value = value.strip()
+        if len(value) >= _MIN_QUOTED_VALUE_LENGTH and value[0] == value[-1] and value[0] in {"'", '"'}:
+            value = value[1:-1]
+        elif " #" in value:
+            value = value.split(" #", 1)[0].rstrip()
+        os.environ.setdefault(key, value)
+    return resolved
 
 
 def _env_int(name: str, default: int) -> int:
@@ -78,8 +79,10 @@ def _env_int(name: str, default: int) -> int:
 
 def main() -> None:
     """Build the Qdrant-backed store and start the ClassifAI FastAPI server."""
-    _load_dotenv()
+    loaded_env = _load_dotenv()
     logging.basicConfig(level=logging.INFO, format="%(levelname)s - %(message)s")
+    if loaded_env is not None:
+        logger.info("Loaded environment variables from %s", loaded_env)
 
     host = os.environ.get("API_HOST", "127.0.0.1").strip() or "127.0.0.1"
     port = _env_int("API_PORT", 8000)
@@ -87,6 +90,11 @@ def main() -> None:
     endpoint_name = (
         os.environ.get("QDRANT_ENDPOINT_NAME") or os.environ.get("QDRANT_COLLECTION") or "isco08_large"
     ).strip()
+
+    # Import after loading .env so import-time settings (e.g. SERVER_MAX_QUERY_LENGTH) see it.
+    from classifai.indexers import QdrantVectorStore
+    from classifai.servers import run_server
+    from classifai.vectorisers import OpenRouterVectoriser
 
     vectoriser = OpenRouterVectoriser()
     vector_store = QdrantVectorStore.from_env(vectoriser=vectoriser)
