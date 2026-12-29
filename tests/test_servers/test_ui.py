@@ -33,6 +33,7 @@ def test_render_search_ui_escapes_endpoint_names():
 
     assert 'maxlength="500"' in html
     assert "ISCO-08 Occupation Search" in html
+    assert "<title>ISCO-08 Occupation Search</title>" in html
     assert "https://github.com/datasciencecampus/classifai" in html
     assert "powered by Qdrant" in html
     assert "https://qdrant.tech/" in html
