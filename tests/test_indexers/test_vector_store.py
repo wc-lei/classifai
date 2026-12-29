@@ -8,6 +8,7 @@ import pytest
 
 from classifai.exceptions import ConfigurationError, DataValidationError
 from classifai.indexers import VectorStore, VectorStoreSearchInput
+from classifai.servers import get_server
 from classifai.vectorisers.base import VectoriserBase
 
 
@@ -149,3 +150,13 @@ def test_overwrite_allows_dedicated_output_subdirectory(kb_csv, tmp_path):
 
     assert (store_dir / "vectors.parquet").exists()
     assert not (store_dir / "old.txt").exists()
+
+
+def test_server_registers_all_routes_for_local_store(kb_csv, tmp_path):
+    """Local VectorStore keeps search, embed, and reverse_search endpoints."""
+    store = make_store(kb_csv, tmp_path, skip_save=True)
+
+    app = get_server([store], ["local"])
+    paths = {route.path for route in app.routes}
+
+    assert {"/local/search", "/local/embed", "/local/reverse_search"} <= paths
