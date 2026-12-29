@@ -224,6 +224,10 @@ Further guides and tutorials can be found in the [DEMO folder](./DEMO/) of this 
 
 ## Deployment
 
+For a full production Docker Compose deployment behind an existing Nginx reverse
+proxy (including Dockerfile, `.dockerignore`, TLS/Nginx configuration, hardening,
+rollback, and verification), see [DEPLOYMENT.md](./DEPLOYMENT.md).
+
 ### Qdrant + OpenRouter deployment example
 
 The repository includes [DEMO/qdrant_deployment.py](./DEMO/qdrant_deployment.py), which
