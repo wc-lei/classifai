@@ -40,6 +40,8 @@ _UI_TEMPLATE = """<!DOCTYPE html>
   h1 { margin-bottom: 0.25rem; }
   .muted { color: #6b7280; font-size: 0.9rem; }
   .attribution { font-size: 0.78rem; margin-top: 0; }
+  .qdrant-credit a { display: inline-flex; align-items: center; gap: 0.35rem; color: inherit; }
+  .qdrant-mark { height: 1rem; width: auto; vertical-align: middle; }
   form { display: grid; gap: 0.75rem; margin: 1.5rem 0; }
   label { font-weight: 600; }
   select, textarea, button { font: inherit; padding: 0.6rem; border-radius: 0.4rem; }
@@ -64,6 +66,12 @@ _UI_TEMPLATE = """<!DOCTYPE html>
   <p class="muted attribution">
     Based on the original ClassifAI project by the ONS Data Science Campus:
     <a href="https://github.com/datasciencecampus/classifai" target="_blank" rel="noopener noreferrer">github.com/datasciencecampus/classifai</a>
+  </p>
+  <p class="muted attribution qdrant-credit">
+    <a href="https://qdrant.tech/" target="_blank" rel="noopener noreferrer">
+      <img class="qdrant-mark" src="https://qdrant.tech/brand-kit/brand-assets/logo/qdrant-brandmark-primary.svg" alt="">
+      <span>powered by Qdrant</span>
+    </a>
   </p>
   <p class="muted">Enter occupation keywords or a short job description to find matching occupations.</p>
   <form id="search-form">
