@@ -3,7 +3,7 @@
 
 This module provides functions for creating FastAPI applications and
 routers that expose VectorStore embedding and search functionality as
-REST API endpoints.
+REST API endpoints, plus a simple built-in HTML search UI at ``/``.
 
 It also contains helpers for validating configuration and starting the
 API server.
@@ -18,7 +18,7 @@ from typing import Annotated, Literal
 import pandera as pa
 import uvicorn
 from fastapi import APIRouter, FastAPI, HTTPException, Query
-from fastapi.responses import RedirectResponse
+from fastapi.responses import HTMLResponse
 
 from .. import __version__
 from ..exceptions import ConfigurationError, DataValidationError
@@ -29,6 +29,7 @@ from ..indexers.dataclasses import (
     VectorStoreSearchInput,
 )
 from .pydantic_models import (
+    MAX_QUERY_LENGTH,
     EmbedRequestSet,
     EmbedResponseBody,
     ReverseSearchRequestSet,
@@ -39,6 +40,7 @@ from .pydantic_models import (
     convert_reverse_search_dataframe_to_pydantic_response,
     convert_search_dataframe_to_pydantic_response,
 )
+from .ui import render_search_ui
 
 _MAX_N_RESULTS = 1000
 
@@ -54,7 +56,7 @@ def get_router(vector_stores: list[VectorStoreBase], endpoint_names: list[str]) 
             stores.
 
     Returns:
-        fastapi.APIRouter: Router with initialized search endpoints.
+        fastapi.APIRouter: Router with initialized search endpoints and UI.
 
     Raises:
         DataValidationError: If the input parameters are invalid.
@@ -100,15 +102,14 @@ def get_router(vector_stores: list[VectorStoreBase], endpoint_names: list[str]) 
     vector_stores_dict: dict[str, VectorStoreBase] = dict(zip(endpoint_names, vector_stores, strict=True))
     make_endpoints(router, vector_stores_dict)
 
-    @router.get("/", description="UI accessibility", tags=["docs"])
-    def docs() -> RedirectResponse:
-        """Redirect users to the API documentation page.
+    @router.get("/", response_class=HTMLResponse, include_in_schema=False)
+    def search_ui() -> HTMLResponse:
+        """Serve the built-in search UI.
 
         Returns:
-            (RedirectResponse): A response object that redirects the user to the `/docs` page.
+            HTMLResponse: HTML page for submitting queries against registered endpoints.
         """
-        start_page = RedirectResponse(url="/docs")
-        return start_page
+        return HTMLResponse(render_search_ui(endpoint_names, MAX_QUERY_LENGTH))
 
     return router
 

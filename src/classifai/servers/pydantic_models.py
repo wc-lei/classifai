@@ -1,10 +1,28 @@
 # pylint: disable=C0301
 """Pydantic Classes to model request and response data for ClassifAI FastAPI REST API."""
 
+import os
+
 import pandas as pd
 from pydantic import BaseModel, Extra, Field
 
 _MAX_REQUEST_ENTRIES = 1000
+_DEFAULT_MAX_QUERY_LENGTH = 1000
+
+
+def _env_positive_int(name: str, default: int) -> int:
+    """Read a positive integer environment variable, falling back to default."""
+    raw = os.environ.get(name)
+    if raw is None or not raw.strip():
+        return default
+    try:
+        value = int(raw.strip())
+    except (TypeError, ValueError):
+        return default
+    return value if value >= 1 else default
+
+
+MAX_QUERY_LENGTH = _env_positive_int("SERVER_MAX_QUERY_LENGTH", _DEFAULT_MAX_QUERY_LENGTH)
 
 
 class SearchRequestEntry(BaseModel):
@@ -15,7 +33,8 @@ class SearchRequestEntry(BaseModel):
 
     id: str = Field(examples=["1"])
     query: str = Field(
-        description="User string describing information need/query.",
+        max_length=MAX_QUERY_LENGTH,
+        description=f"User string describing information need/query (maximum {MAX_QUERY_LENGTH} characters).",
         examples=["Vegetable farmer"],
     )
 
