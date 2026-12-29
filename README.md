@@ -142,6 +142,48 @@ results = vector_store.search(input_data, n_results=5)
 print(results)
 ```
 
+#### Using an existing Qdrant collection
+
+If your knowledgebase is already indexed in Qdrant, use `QdrantVectorStore` instead of
+building a local vector store. Query text is embedded client-side (for example with
+`OpenRouterVectoriser`) and Qdrant performs similarity search over the configured named
+vector using the payload mapping supplied in configuration.
+
+Install the optional extras:
+
+```bash
+pip install "classifai[qdrant,openrouter]"
+# or with uv:
+uv add "classifai[qdrant,openrouter]"
+```
+
+Set the connection and payload mapping in your environment (see `.env.template` for all
+available variables, including `QDRANT_URL`, `QDRANT_API_KEY`, `QDRANT_COLLECTION`,
+`QDRANT_VECTOR_NAME`, `QDRANT_LABEL_FIELD`, `QDRANT_TEXT_FIELD`,
+`QDRANT_METADATA_FIELDS`, and the `OPENROUTER_*` embedding settings), then:
+
+```python
+from classifai.indexers import QdrantVectorStore, VectorStoreSearchInput
+from classifai.servers import get_server
+from classifai.vectorisers import OpenRouterVectoriser
+
+vectoriser = OpenRouterVectoriser()
+vector_store = QdrantVectorStore.from_env(vectoriser=vectoriser)
+
+search_input = VectorStoreSearchInput({"id": ["1"], "query": ["construction worker scaffolder"]})
+results = vector_store.search(search_input, n_results=5)
+
+# Qdrant stores expose only the search endpoint; local VectorStore stores keep
+# their embed and reverse_search endpoints as well.
+app = get_server(vector_stores=[vector_store], endpoint_names=["isco08_large"])
+```
+
+The default Qdrant payload mapping uses `code` as `doc_label`, `combined` as
+`doc_text`, and exposes `__id__`, `title`, and `level` as metadata; both field
+names and metadata columns are configurable through environment variables or
+`QdrantConfig` / `QdrantPayloadMapping`. Reverse search and direct embedding are
+not supported by the Qdrant backend.
+
 #### Step 4: Deploy as a REST API
 
 In addition to using ClassifAI as a local package, you can use it to create / attach to a FastAPI REST API.

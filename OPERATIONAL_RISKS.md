@@ -1,7 +1,7 @@
 # Operational Risk Register — ClassifAI
 
 - **Date:** 2026-12-29
-- **Baseline:** upstream `main` (`677c3c5`) plus working-tree review fixes
+- **Baseline:** upstream `main` (`677c3c5`) plus review fixes and the Qdrant/OpenRouter backend
 - **Audience:** project maintainers, model/data owners, platform and security teams deploying ClassifAI
 - **Scope:** operational, security, data-governance, reliability, and supply-chain risks arising from running ClassifAI as a library, batch pipeline, or FastAPI service. This document records risks and existing controls; it is not a substitute for a formal threat model or DPIA.
 
@@ -34,6 +34,11 @@
 | OPS-16 | Compatibility | CI tests only Python 3.12 on Linux; Windows/other Python versions and remote `gs://` filesystem paths are less exercised | Medium | Medium | P3 |
 | OPS-17 | Release process | Version is duplicated across `pyproject.toml`, package `__init__.py`, and `CHANGELOG.md`; releases are manually dispatched | Low | Medium | P3 |
 | OPS-18 | Correctness / Evaluation | Evaluation module is explicitly in development and reports only top-1 retrieval metrics | Medium | Medium | P3 |
+| OPS-19 | Availability / Dependency | Qdrant Cloud is the single retrieval dependency for Qdrant-backed stores; no local vector-index fallback exists | Medium | High | P2 |
+| OPS-20 | Security / Secrets | Read-only Qdrant API key and tenant endpoint are loaded from environment/secret configuration; leakage or misconfiguration exposes collection metadata/query access | Medium | High | P1 |
+| OPS-21 | Model / Correctness | Query embedding model/version/task settings requested through OpenRouter must match the 3072-dim vectors created in 2024 | High | High | P1 |
+| OPS-22 | Data integrity | Qdrant collection payload schema, named-vector names, or dimensions can change independently of ClassifAI | Medium | Medium | P2 |
+| OPS-23 | Privacy / Vendor | OpenRouter embedding API receives raw query text and depends on third-party availability, rate limits, and billing | High | High | P1 |
 
 ---
 
@@ -159,6 +164,40 @@
 - **Operational impact:** overconfident acceptance of models based on limited metrics; breaking API changes in the evaluation module; incomplete audit of per-store results unless the returned DataFrame is inspected.
 - **Recommended controls:** treat evaluation as indicative, extend to top-k/calibration/uncertainty metrics as needed, add tests/validation for evaluation datasets, persist evaluation configuration and dataset version alongside results, and monitor changes to the in-development API.
 
+### OPS-19 — Qdrant Cloud retrieval dependency and no fallback (P2)
+
+- **What can happen:** `QdrantVectorStore` depends synchronously on the configured Qdrant Cloud collection for every search. There is no local parquet/numpy fallback when Qdrant is unavailable, rate-limited, re-indexing, or misconfigured.
+- **Operational impact:** search outage; failed classifications/evaluations; user-facing errors during Qdrant maintenance or connectivity issues.
+- **Existing controls:** explicit `QdrantConfig` validation, fail-fast collection/named-vector validation at startup, bounded timeout configuration, structured `ExternalServiceError`/`ConfigurationError` mappings.
+- **Recommended controls:** monitor Qdrant health/query latency; configure retries/backoff and timeout budgets at the service layer; document incident/rollback procedures; consider a local fallback store or cached results for critical pipelines; restrict `n_results` and request rates.
+
+### OPS-20 — Qdrant endpoint/API-key secret handling (P1)
+
+- **What can happen:** `QDRANT_URL` and `QDRANT_API_KEY` identify a cloud collection; misconfiguration, logging, or leakage permits unauthorised read/search access or denial via quota use. The URL also embeds tenant-specific infrastructure information.
+- **Existing controls:** both values are environment-driven, not hardcoded; API key fields are excluded from dataclass repr and redacted from Qdrant error messages; read-only collection access is sufficient for search.
+- **Recommended controls:** store keys in a secret manager, restrict environment/log access, rotate keys, use least-privilege/read-only Qdrant tokens, enforce HTTPS, avoid committing `.env`, and review deployment logs for accidental key exposure.
+
+### OPS-21 — Query-embedding compatibility with existing 3072-dim vectors (P1)
+
+- **What can happen:** `QdrantVectorStore` embeds query text client-side through the configured `VectoriserBase` (planned: `OpenRouterVectoriser`). If the runtime model/version/provider routing, `task_type`, or preprocessing differs from the model that produced the stored vectors, similarity scores are not comparable and retrieval accuracy can silently degrade.
+- **Operational impact:** incorrect classifications and evaluation results while the system still returns plausible-looking nearest neighbours; difficult-to-diagnose quality regression.
+- **Existing controls:** embedding model/config is configurable via environment; `QdrantVectorStore` validates embedding dimension against the collection's named-vector size; OpenRouter vectoriser validates response count/shape/dimension and supports optional `OPENROUTER_EMBEDDING_EXTRA_BODY` / dimensions settings.
+- **Required validation:** before go-live, run a known-query calibration test against `combined_embedding` (e.g. woodworking query should return `code = "7523"`) and compare with the historical ingestion configuration; record exact model ID, provider route, task type, and preprocessing. If the compatible model is unavailable, re-embedding the collection is required.
+
+### OPS-22 — Qdrant collection schema/configuration drift (P2)
+
+- **What can happen:** payload fields (`code`, `combined`, `__id__`, `title`, `level`), named vectors (`combined_embedding` and the other six), or dimensions can be changed independently in Qdrant. ClassifAI maps payload fields by configuration and searches only the configured vector name.
+- **Operational impact:** failed searches with `DataValidationError`/`ConfigurationError` when fields/vectors are missing, or unexpected retrieval behaviour if vectors are rebuilt with a different model/dimension.
+- **Existing controls:** named-vector presence and size checked at initialisation; payload fields checked per result with explicit missing-field errors; field/vector names configurable via env (`QDRANT_VECTOR_NAME`, `QDRANT_LABEL_FIELD`, `QDRANT_TEXT_FIELD`, `QDRANT_METADATA_FIELDS`); API keys redacted.
+- **Recommended controls:** version/change-manage Qdrant collections and payload schemas; run integration smoke tests after collection changes; document collection ownership and re-indexing process.
+
+### OPS-23 — OpenRouter embedding service privacy, availability, and cost (P1)
+
+- **What can happen:** `OpenRouterVectoriser` sends raw query text to OpenRouter's embeddings endpoint; the service can be unavailable, rate-limited, change model availability, or incur per-request charges. Query text may contain personal data.
+- **Operational impact:** data-protection/compliance exposure, classification outage, unexpected cost, latency.
+- **Existing controls:** API key/base URL/model/dimensions/extra body/header settings are env-configurable; API keys are excluded from repr and redacted from error contexts; response shape/count/dimension validation; HTTP timeout config.
+- **Recommended controls:** complete DPIA/data-protection assessment for OpenRouter usage; verify provider data-retention/region terms; use secret-managed keys with quotas/alerts; configure timeouts/retries/backoff; monitor latency/error rates/cost; restrict query payloads to necessary text; document fallback model/provider or local embedding alternative.
+
 ---
 
 ## 3. Minimum pre-production checklist
@@ -173,8 +212,12 @@
 - [ ] Access controls/encryption/retention applied to knowledgebase CSV, parquet, and metadata storage
 - [ ] Human review/validation process for model and RAG outputs used in official statistics
 - [ ] Documented runbook covering provider outages, quota exhaustion, credential rotation, and rollback
+- [ ] Qdrant/OpenRouter environment variables populated via secret manager; `.env` excluded from VCS
+- [ ] Calibration test confirms query embeddings match the existing Qdrant 3072-dim vector space
+- [ ] Qdrant endpoint/collection/payload mapping and OpenRouter model/config recorded in deployment documentation
 
 ## 4. Review notes
 
 - Risks OPS-01 through OPS-18 were identified from a static review of the repository plus the working-tree review fixes dated 2026-12-29 (unsafe overwrite guard, hook immutability, bounded top-k, safer metadata deserialisation, sync server endpoints, CI workflow hardening). Those fixes reduce likelihood/impact where noted but do not remove the need for deployment-layer controls.
+- Risks OPS-19 through OPS-23 cover the Qdrant-backed retrieval and OpenRouter client-side embedding integration added to the fork.
 - This register should be reviewed whenever the deployment topology, embedding/LLM provider, data sensitivity, or exposed network surface changes.
