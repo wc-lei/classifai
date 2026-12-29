@@ -123,6 +123,7 @@ from classifai.indexers import VectorStore
 
 vector_store = VectorStore(
     file_name="occupations_knowledgebase.csv",
+    data_type="csv",
     vectoriser=vectoriser,
     batch_size=8,
     output_dir="vector_store"
