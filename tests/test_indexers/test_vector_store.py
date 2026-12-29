@@ -157,6 +157,6 @@ def test_server_registers_all_routes_for_local_store(kb_csv, tmp_path):
     store = make_store(kb_csv, tmp_path, skip_save=True)
 
     app = get_server([store], ["local"])
-    paths = {route.path for route in app.routes}
+    paths = set(app.openapi()["paths"])
 
     assert {"/local/search", "/local/embed", "/local/reverse_search"} <= paths

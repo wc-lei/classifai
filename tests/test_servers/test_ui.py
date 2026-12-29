@@ -56,6 +56,17 @@ def test_root_serves_search_ui():
     assert "Search" in response.text
 
 
+def test_healthz_endpoint():
+    """The liveness endpoint should return ok."""
+    app = get_server([DummyStore()], ["demo"])
+
+    with TestClient(app) as client:
+        response = client.get("/healthz")
+
+    assert response.status_code == 200
+    assert response.json() == {"status": "ok"}
+
+
 def test_search_query_length_is_capped_by_pydantic():
     """Search queries longer than MAX_QUERY_LENGTH should fail model validation."""
     SearchRequestEntry(id="1", query="a" * MAX_QUERY_LENGTH)

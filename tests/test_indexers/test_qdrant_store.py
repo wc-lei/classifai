@@ -386,7 +386,7 @@ class TestQdrantVectorStoreUnsupportedOperations:
         store, _ = qdrant_store
 
         app = get_server([store], ["isco08_large"])
-        paths = {route.path for route in app.routes}
+        paths = set(app.openapi()["paths"])
 
         assert "/isco08_large/search" in paths
         assert "/isco08_large/embed" not in paths
