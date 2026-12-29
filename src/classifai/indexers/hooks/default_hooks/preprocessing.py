@@ -65,9 +65,8 @@ class CapitalisationStandardisingHook(HookBase):
             HookError: If a column name in colname is not found in
                 input_data, or if the column is not of string type.
         """
-        if isinstance(self.colname, str):
-            self.colname = [self.colname]
-        for col in self.colname:
+        colnames = [self.colname] if isinstance(self.colname, str) else self.colname
+        for col in colnames:
             if col not in input_data.columns:
                 raise HookError(
                     "Invalid column name passed.", context={"pre_processing": "Capitalisation", "colname": col}
@@ -79,7 +78,7 @@ class CapitalisationStandardisingHook(HookBase):
                 )
 
         processed_input = input_data.copy()
-        for col in self.colname:
+        for col in colnames:
             processed_input[col] = processed_input[col].apply(self.method)
         # Ensure the processed input still conforms to the schema
         processed_input = input_data.__class__.validate(processed_input)

@@ -50,7 +50,7 @@ class ClassificationAccuracy(Metric):
     def evaluate(self, eval_data: pd.DataFrame) -> MetricResult:
         correct_predictions = (eval_data["doc_label"] == eval_data["ground_truth_label"]).sum()
         total_predictions = len(eval_data)
-        value = correct_predictions / total_predictions
+        value = float(correct_predictions) / total_predictions if total_predictions else 0.0
         return MetricResult(name="accuracy", value=value)
 
 

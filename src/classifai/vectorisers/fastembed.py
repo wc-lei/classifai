@@ -1,5 +1,7 @@
 """A module that provides a wrapper for FastEmbed models to generate text embeddings."""
 
+from typing import Any
+
 import numpy as np
 
 from classifai._optional import check_deps
@@ -137,7 +139,7 @@ class FastEmbedVectoriser(VectoriserBase):
         return embeddings
 
     @staticmethod
-    def list_supported_models() -> list[dict[str, any]]:
+    def list_supported_models() -> list[dict[str, Any]]:
         """Wrapper to list the supported models.
 
         Returns:

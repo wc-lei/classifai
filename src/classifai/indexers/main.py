@@ -36,11 +36,14 @@ VectorStore Class:
         methods.
 """
 
+import builtins
+import io
 import json
 import logging
 import os
 import time
 import uuid
+from pathlib import Path
 
 import fsspec
 import numpy as np
@@ -68,6 +71,46 @@ from .dataclasses import (
 )
 
 _BATCH_SIZE = 128
+
+_RESERVED_META_DATA_COLUMNS = frozenset(
+    {
+        "id",
+        "label",
+        "text",
+        "uuid",
+        "embeddings",
+        "query_id",
+        "query_text",
+        "doc_label",
+        "doc_text",
+        "searched_doc_label",
+        "rank",
+        "score",
+    }
+)
+
+
+def _validate_meta_data(meta_data: dict) -> None:
+    """Validate metadata column names against reserved output column names.
+
+    Args:
+        meta_data (dict): Mapping of metadata column names to types.
+
+    Raises:
+        DataValidationError: If any key is not a string or collides with a
+            reserved column used by VectorStore inputs and outputs.
+    """
+    if any(not isinstance(key, str) for key in meta_data):
+        raise DataValidationError(
+            "meta_data keys must be strings.",
+            context={"meta_data_keys": [repr(key) for key in meta_data]},
+        )
+    collisions = sorted(_RESERVED_META_DATA_COLUMNS.intersection(meta_data))
+    if collisions:
+        raise DataValidationError(
+            "meta_data keys must not collide with reserved VectorStore column names.",
+            context={"reserved_columns": collisions},
+        )
 
 
 class VectorStore:
@@ -223,7 +266,7 @@ class VectorStore:
             )
 
         # check that batch_size is a positive integer
-        if not isinstance(batch_size, int) or batch_size < 1:
+        if isinstance(batch_size, bool) or not isinstance(batch_size, int) or batch_size < 1:
             raise DataValidationError("batch_size must be an integer >= 1.", context={"batch_size": batch_size})
 
         # check that meta_data is a dict if provided
@@ -231,6 +274,8 @@ class VectorStore:
             raise DataValidationError(
                 "meta_data must be a dict or None.", context={"meta_data_type": type(meta_data).__name__}
             )
+        if meta_data is not None:
+            _validate_meta_data(meta_data)
 
         # check that hooks is a dict if provided
         if hooks is not None and not isinstance(hooks, dict):
@@ -306,6 +351,7 @@ class VectorStore:
                 # check if the output directory already exists, and handle according to overwrite flag
                 if out_fs.exists(out_path):
                     if overwrite:
+                        self._ensure_safe_overwrite(out_fs, out_path, in_fs, in_path)
                         out_fs.rm(out_path, recursive=True)
                     else:
                         raise ConfigurationError(
@@ -313,6 +359,8 @@ class VectorStore:
                             context={"output_dir": self.output_dir},
                         )
                 out_fs.makedirs(out_path, exist_ok=True)
+            except ClassifaiError:
+                raise
             except Exception as e:
                 raise ConfigurationError(
                     "Failed to prepare output directory.",
@@ -369,6 +417,48 @@ class VectorStore:
         else:
             logging.debug("skip_save is True, skipping saving VectorStore to disk.")
 
+    @staticmethod
+    def _ensure_safe_overwrite(out_fs, out_path: str, in_fs, in_path: str) -> None:
+        """Refuse recursive deletion of unsafe local directories during overwrite.
+
+        Args:
+            out_fs: fsspec filesystem for the output directory.
+            out_path (str): Resolved output path on ``out_fs``.
+            in_fs: fsspec filesystem for the input file.
+            in_path (str): Resolved input path on ``in_fs``.
+
+        Raises:
+            ConfigurationError: If the output directory is the filesystem root,
+                the current working directory or one of its ancestors, the user
+                home directory or one of its ancestors, or contains the input
+                file.
+        """
+        out_protocols = out_fs.protocol if isinstance(out_fs.protocol, (tuple, list)) else (out_fs.protocol,)
+        if not any(protocol in {"file", "local"} for protocol in out_protocols):
+            return
+
+        resolved_out = Path(out_path).resolve()
+        cwd = Path.cwd().resolve()
+        home = Path.home().resolve()
+        if (
+            resolved_out in {resolved_out.parent, cwd, home}
+            or resolved_out in cwd.parents
+            or resolved_out in home.parents
+        ):
+            raise ConfigurationError(
+                "Refusing to overwrite unsafe output directory.",
+                context={"output_dir": str(resolved_out)},
+            )
+
+        in_protocols = in_fs.protocol if isinstance(in_fs.protocol, (tuple, list)) else (in_fs.protocol,)
+        if any(protocol in {"file", "local"} for protocol in in_protocols):
+            resolved_in = Path(in_path).resolve()
+            if resolved_in == resolved_out or resolved_out in resolved_in.parents:
+                raise ConfigurationError(
+                    "Refusing to overwrite output directory because it contains the input file.",
+                    context={"output_dir": str(resolved_out), "input_path": str(resolved_in)},
+                )
+
     def _save_metadata(self, path: str):
         """Saves metadata about the `VectorStore` to a JSON file.
 
@@ -386,6 +476,7 @@ class VectorStore:
         if not isinstance(path, str) or not path.strip():
             raise DataValidationError("path must be a non-empty string.", context={"path": path})
 
+        metadata: dict | None = None
         try:
             # Convert meta_data types to strings for JSON serialisation
             serializable_column_meta_data = {
@@ -442,7 +533,7 @@ class VectorStore:
                 self.vectors = pl.read_csv(  # polars handles fsspec filesystems natively
                     self.file_name,
                     columns=["label", "text", *self.meta_data.keys()],
-                    dtypes=self.meta_data | {"label": str, "text": str},
+                    schema_overrides=self.meta_data | {"label": str, "text": str},
                 )
                 self.vectors = self.vectors.with_columns(
                     pl.Series("uuid", [str(uuid.uuid4()) for _ in range(self.vectors.height)])
@@ -519,7 +610,15 @@ class VectorStore:
                 },
             ) from e
 
-    def embed(self, query: VectorStoreEmbedInput) -> VectorStoreEmbedOutput:  # noqa: C901
+    def _get_hooks(self, hook_name: str) -> list:
+        """Return hooks registered under ``hook_name`` as a list.
+
+        Does not mutate ``self.hooks`` so concurrent calls are not affected.
+        """
+        hooks = self.hooks.get(hook_name, [])
+        return hooks if isinstance(hooks, list) else [hooks]
+
+    def embed(self, query: VectorStoreEmbedInput) -> VectorStoreEmbedOutput:
         """Generates vector embeddings from a `VectorStoreEmbedInput` object.
 
         Accepts a VectorStoreEmbedInput object and generates vector embeddings
@@ -553,9 +652,7 @@ class VectorStore:
         # ---- Preprocess hook -> HookError
         if "embed_preprocess" in self.hooks:
             try:
-                if not isinstance(self.hooks["embed_preprocess"], list):
-                    self.hooks["embed_preprocess"] = [self.hooks["embed_preprocess"]]
-                for hook in self.hooks["embed_preprocess"]:
+                for hook in self._get_hooks("embed_preprocess"):
                     query = hook(query)
                 query = VectorStoreEmbedInput.validate(query)
             except Exception as e:
@@ -595,9 +692,7 @@ class VectorStore:
         # ---- Postprocess hook -> HookError
         if "embed_postprocess" in self.hooks:
             try:
-                if not isinstance(self.hooks["embed_postprocess"], list):
-                    self.hooks["embed_postprocess"] = [self.hooks["embed_postprocess"]]
-                for hook in self.hooks["embed_postprocess"]:
+                for hook in self._get_hooks("embed_postprocess"):
                     results_df = hook(results_df)
                 results_df = VectorStoreEmbedOutput.validate(results_df)
             except Exception as e:
@@ -665,9 +760,7 @@ class VectorStore:
         # ---- Preprocess hook -> HookError
         if "reverse_search_preprocess" in self.hooks:
             try:
-                if not isinstance(self.hooks["reverse_search_preprocess"], list):
-                    self.hooks["reverse_search_preprocess"] = [self.hooks["reverse_search_preprocess"]]
-                for hook in self.hooks["reverse_search_preprocess"]:
+                for hook in self._get_hooks("reverse_search_preprocess"):
                     query = hook(query)
                 query = VectorStoreReverseSearchInput.validate(query)
             except Exception as e:
@@ -735,9 +828,7 @@ class VectorStore:
         # ---- Postprocess hook -> HookError
         if "reverse_search_postprocess" in self.hooks:
             try:
-                if not isinstance(self.hooks["reverse_search_postprocess"], list):
-                    self.hooks["reverse_search_postprocess"] = [self.hooks["reverse_search_postprocess"]]
-                for hook in self.hooks["reverse_search_postprocess"]:
+                for hook in self._get_hooks("reverse_search_postprocess"):
                     result_df = hook(result_df)
                 result_df = VectorStoreReverseSearchOutput.validate(result_df)
             except Exception as e:
@@ -798,7 +889,7 @@ class VectorStore:
 
         query_batch_size = batch_size if batch_size is not None else self.batch_size
 
-        if not isinstance(query_batch_size, int) or query_batch_size < 1:
+        if isinstance(query_batch_size, bool) or not isinstance(query_batch_size, int) or query_batch_size < 1:
             raise DataValidationError("batch_size must be an integer >= 1.", context={"batch_size": query_batch_size})
 
         if self.vectors is None:
@@ -810,9 +901,7 @@ class VectorStore:
         # ---- Preprocess hook -> DataValidationError if it returns invalid shape/type
         if "search_preprocess" in self.hooks:
             try:
-                if not isinstance(self.hooks["search_preprocess"], list):
-                    self.hooks["search_preprocess"] = [self.hooks["search_preprocess"]]
-                for hook in self.hooks["search_preprocess"]:
+                for hook in self._get_hooks("search_preprocess"):
                     query = hook(query)
                 query = VectorStoreSearchInput.validate(query)
             except Exception as e:
@@ -824,6 +913,7 @@ class VectorStore:
         # ---- Main search (wrap operational failures) -> SearchError / VectorisationError
         try:
             doc_embeddings = self.vectors["embeddings"].to_numpy()
+            results_per_query = min(n_results, self.vectors.height)
 
             all_results: list[pl.DataFrame] = []
 
@@ -850,10 +940,10 @@ class VectorStore:
                         },
                     ) from e
 
-                # Similarity + top-k
+                # Similarity + top-k (never request more rows than the knowledgebase holds)
                 cosine = query_vectors @ doc_embeddings.T
 
-                idx = np.argpartition(cosine, -n_results, axis=1)[:, -n_results:]
+                idx = np.argpartition(cosine, -results_per_query, axis=1)[:, -results_per_query:]
 
                 idx_sorted = np.zeros_like(idx)
                 scores = np.zeros_like(idx, dtype=float)
@@ -867,9 +957,9 @@ class VectorStore:
                 # Build batch result table
                 result_df = pl.DataFrame(
                     {
-                        "query_id": np.repeat(query_ids_batch, n_results),
-                        "query_text": np.repeat(query_text_batch, n_results),
-                        "rank": np.tile(np.arange(1, n_results + 1), len(query_text_batch)),
+                        "query_id": np.repeat(query_ids_batch, results_per_query),
+                        "query_text": np.repeat(query_text_batch, results_per_query),
+                        "rank": np.tile(np.arange(1, results_per_query + 1), len(query_text_batch)),
                         "score": scores.flatten(),
                     }
                 )
@@ -931,9 +1021,7 @@ class VectorStore:
         # ---- Postprocess hook -> DataValidationError if it returns invalid shape/type
         if "search_postprocess" in self.hooks:
             try:
-                if not isinstance(self.hooks["search_postprocess"], list):
-                    self.hooks["search_postprocess"] = [self.hooks["search_postprocess"]]
-                for hook in self.hooks["search_postprocess"]:
+                for hook in self._get_hooks("search_postprocess"):
                     result_df = hook(result_df)
                 result_df = VectorStoreSearchOutput.validate(result_df)
             except Exception as e:
@@ -1043,7 +1131,9 @@ class VectorStore:
                 context={"vectoriser_type": type(vectoriser).__name__},
             )
 
-        if batch_size is not None and (not isinstance(batch_size, int) or batch_size < 1):
+        if batch_size is not None and (
+            isinstance(batch_size, bool) or not isinstance(batch_size, int) or batch_size < 1
+        ):
             raise DataValidationError("batch_size must be an integer >= 1 or None.", context={"batch_size": batch_size})
 
         if hooks is not None and not isinstance(hooks, dict):
@@ -1087,14 +1177,15 @@ class VectorStore:
                 "metadata.meta_data must be an object/dict.",
                 context={"metadata_path": metadata_in_path, "meta_data_type": type(metadata["meta_data"]).__name__},
             )
+        _validate_meta_data(metadata["meta_data"])
 
         # ---- Deserialize meta_data types safely -> DataValidationError
         try:
-            # get the column metadata and convert types to built-in types
-            deserialized_column_meta_data = {
-                key: getattr(__builtins__, value, value)  # Use built-in types or keep as-is
-                for key, value in metadata["meta_data"].items()
-            }
+            # get the column metadata and convert only real built-in types to avoid resolving arbitrary attributes
+            deserialized_column_meta_data = {}
+            for key, value in metadata["meta_data"].items():
+                builtin_type = getattr(builtins, value, None) if isinstance(value, str) else None
+                deserialized_column_meta_data[key] = builtin_type if isinstance(builtin_type, type) else value
         except Exception as e:
             raise DataValidationError(
                 "Unable to deserialize metadata column types from metadata in metadata file.",
@@ -1106,7 +1197,16 @@ class VectorStore:
                 },
             ) from e
 
-        if metadata.get("batch_size") is None:
+        stored_batch_size = metadata.get("batch_size")
+        if stored_batch_size is not None and (
+            isinstance(stored_batch_size, bool) or not isinstance(stored_batch_size, int) or stored_batch_size < 1
+        ):
+            raise DataValidationError(
+                "metadata.batch_size must be an integer >= 1 when present.",
+                context={"metadata_path": metadata_in_path, "batch_size": stored_batch_size},
+            )
+
+        if stored_batch_size is None:
             if batch_size is not None:
                 logging.warning(
                     "Metadata is outdated (pre v1.1.0) and does not contain a batch_size. Using provided batch_size=%d.",
@@ -1119,38 +1219,42 @@ class VectorStore:
                 )
 
         # ---- Load parquet -> IndexBuildError / DataValidationError
-        vectors_in_path = os.path.join(folder_path, "vectors.parquet")
+        vectors_in_path = os.path.join(in_path, "vectors.parquet")
+        vectors_display_path = os.path.join(folder_path, "vectors.parquet")
         if not in_fs.exists(vectors_in_path):
             raise DataValidationError(
                 "Vectors Parquet file not found in folder_path.",
-                context={"folder_path": folder_path, "vectors_path": vectors_in_path},
+                context={"folder_path": folder_path, "vectors_path": vectors_display_path},
             )
 
         required_columns = ["label", "text", "embeddings", "uuid", *deserialized_column_meta_data.keys()]
 
         try:
-            df = pl.read_parquet(vectors_in_path, columns=required_columns)  # polars handles fsspec path natively
+            with in_fs.open(vectors_in_path, "rb") as file_obj:
+                df = pl.read_parquet(io.BytesIO(file_obj.read()))
         except Exception as e:
             raise IndexBuildError(
                 "Failed to read vectors.parquet.",
                 context={
-                    "vectors_path": vectors_in_path,
+                    "vectors_path": vectors_display_path,
                     "cause_type": type(e).__name__,
                     "cause_message": str(e),
                 },
             ) from e
 
-        if df.is_empty():
-            raise DataValidationError(
-                "Vectors Parquet file is empty.",
-                context={"vectors_path": vectors_in_path},
-            )
-
         missing_cols = [c for c in required_columns if c not in df.columns]
         if missing_cols:
             raise DataValidationError(
                 "Vectors Parquet file is missing required columns.",
-                context={"vectors_path": vectors_in_path, "missing_columns": missing_cols},
+                context={"vectors_path": vectors_display_path, "missing_columns": missing_cols},
+            )
+
+        df = df.select(required_columns)
+
+        if df.is_empty():
+            raise DataValidationError(
+                "Vectors Parquet file is empty.",
+                context={"vectors_path": vectors_display_path},
             )
 
         # ---- Validate vectoriser class match -> ConfigurationError
@@ -1169,7 +1273,7 @@ class VectorStore:
             vector_store.file_name = None
             vector_store.data_type = None
             vector_store.vectoriser = vectoriser
-            vector_store.batch_size = batch_size or metadata.get("batch_size") or _BATCH_SIZE
+            vector_store.batch_size = batch_size or stored_batch_size or _BATCH_SIZE
             vector_store.meta_data = deserialized_column_meta_data
             vector_store.vectors = df
             vector_store.vector_shape = metadata["vector_shape"]

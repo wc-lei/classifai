@@ -172,8 +172,8 @@ class Evaluation:
         Raises:
             InvalidMetricError: If the provided metrics cannot be parsed.
         """
-        # assume grount truths has been validated in pa parameter checks, add a qid column to the ground truths and set object attributes
-        self.ground_truths = ground_truths.copy()
+        # assume ground truths has been validated in pa parameter checks, reset index so qid values are unique
+        self.ground_truths = ground_truths.reset_index(drop=True).copy()
         self.ground_truths["qid"] = self.ground_truths.index.astype(str)
         self.batch_size = batch_size
         self.save_output = save_output
@@ -257,10 +257,8 @@ class Evaluation:
         # are vectorstore_names a list of length equal to vectorstores?
         if not isinstance(vectorstore_names, list) or len(vectorstore_names) != len(vectorstores):
             raise ValueError(
-                "vectorstore_names must be a list matching vectorstores length. Length vectorStores = ",
-                len(vectorstores),
-                " Length vectorstore_names = ",
-                len(vectorstore_names),
+                f"vectorstore_names must be a list matching vectorstores length. Length vectorStores = "
+                f"{len(vectorstores)}, Length vectorstore_names = {len(vectorstore_names)}"
             )
 
         # are all vectorstore_names strings?

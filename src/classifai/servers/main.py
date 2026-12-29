@@ -252,7 +252,7 @@ def _create_embedding_endpoint(router: APIRouter | FastAPI, endpoint_name: str, 
         summary=f"{endpoint_name} Embedding Endpoint",
         description=f"Endpoint to call the `{endpoint_name}` `VectorStore.embed` method",
     )
-    async def embedding_endpoint(data: EmbedRequestSet) -> EmbedResponseBody:
+    def embedding_endpoint(data: EmbedRequestSet) -> EmbedResponseBody:
         # Extract relevant fields from the input JSON data
         input_ids = [x.id for x in data.entries]
         input_texts = [x.text for x in data.entries]
@@ -293,7 +293,7 @@ def _create_search_endpoint(router: APIRouter | FastAPI, endpoint_name: str, vec
         summary=f"{endpoint_name} Search Endpoint",
         description=f"Endpoint to call the `{endpoint_name}` `VectorStore.search` method",
     )
-    async def search_endpoint(
+    def search_endpoint(
         data: SearchRequestSet,
         n_results: Annotated[
             int,

@@ -46,6 +46,7 @@ class DeduplicationHook(HookBase):
             HookError: If score_aggregation_method is not one of the
                 accepted values.
         """
+        super().__init__(hook_type="post_processing")
         if score_aggregation_method not in ["max", "mean"]:
             raise HookError(
                 "Invalid method for DeduplicationHook. Must be one of 'max', or 'mean'.",
@@ -56,8 +57,6 @@ class DeduplicationHook(HookBase):
             self.score_aggregator = self._max_score
         elif self.score_aggregation_method == "mean":
             self.score_aggregator = self._mean_score
-
-        super().__init__(hook_type="post_processing")
 
     def __call__(self, input_data: VectorStoreSearchOutput) -> VectorStoreSearchOutput:
         """Aggregates retrieved knowledgebase entries with the same label.
@@ -274,6 +273,8 @@ class RagHook(HookBase):
                 "The LLM response could not be parsed as valid JSON",
                 context={"postprocessing": "RAGHook", "error": f"{e}", "response": llm_response},
             ) from e
+        except HookError:
+            raise
         except Exception as e:
             raise HookError(
                 "The LLM response parsing failed for an unknown reason",
