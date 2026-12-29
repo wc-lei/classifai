@@ -32,7 +32,8 @@ def test_render_search_ui_escapes_endpoint_names():
     html = render_search_ui(["isco08_large", '<script>"x"</script>'], 500)
 
     assert 'maxlength="500"' in html
-    assert "ClassifAI Occupation Search" in html
+    assert "ISCO-08 Occupation Search" in html
+    assert "https://github.com/datasciencecampus/classifai" in html
     assert "isco08_large" in html
     assert '<script>"x"</script>' not in html
     assert "&lt;script&gt;" in html

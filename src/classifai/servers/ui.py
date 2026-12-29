@@ -39,6 +39,7 @@ _UI_TEMPLATE = """<!DOCTYPE html>
   main { max-width: 860px; margin: 0 auto; padding: 2rem 1rem 3rem; }
   h1 { margin-bottom: 0.25rem; }
   .muted { color: #6b7280; font-size: 0.9rem; }
+  .attribution { font-size: 0.78rem; margin-top: 0; }
   form { display: grid; gap: 0.75rem; margin: 1.5rem 0; }
   label { font-weight: 600; }
   select, textarea, button { font: inherit; padding: 0.6rem; border-radius: 0.4rem; }
@@ -59,7 +60,11 @@ _UI_TEMPLATE = """<!DOCTYPE html>
 </head>
 <body>
 <main>
-  <h1>ClassifAI Occupation Search</h1>
+  <h1>ISCO-08 Occupation Search</h1>
+  <p class="muted attribution">
+    Based on the original ClassifAI project by the ONS Data Science Campus:
+    <a href="https://github.com/datasciencecampus/classifai" target="_blank" rel="noopener noreferrer">github.com/datasciencecampus/classifai</a>
+  </p>
   <p class="muted">Enter occupation keywords or a short job description to find matching occupations.</p>
   <form id="search-form">
     <label for="endpoint">Collection endpoint</label>
