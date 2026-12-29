@@ -35,6 +35,8 @@ This module contains the following 'ready-made' classes:
 models to generate text embeddings.
 - `OllamaVectoriser`: A general wrapper class for using a locally running Ollama
 server to generate text embeddings.
+- `OpenRouterVectoriser`: A wrapper class for generating embeddings client-side via
+OpenRouter's embeddings endpoint.
 
 Each class is designed to interface with a specific service that provides embedding model
 functionality.
@@ -65,11 +67,13 @@ from .fastembed import FastEmbedVectoriser
 from .gcp import GcpVectoriser
 from .huggingface import HuggingFaceVectoriser
 from .ollama import OllamaVectoriser
+from .openrouter import OpenRouterVectoriser
 
 __all__ = [
     "FastEmbedVectoriser",
     "GcpVectoriser",
     "HuggingFaceVectoriser",
     "OllamaVectoriser",
+    "OpenRouterVectoriser",
     "VectoriserBase",
 ]

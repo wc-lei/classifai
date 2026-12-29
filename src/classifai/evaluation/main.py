@@ -55,7 +55,7 @@ import pandera.pandas as pa
 from pandera.typing.pandas import DataFrame, Series
 
 from ..exceptions import ClassifaiError
-from ..indexers import VectorStore
+from ..indexers.base import VectorStoreBase
 from ..indexers.dataclasses import VectorStoreSearchInput
 from .metrics import (
     ClassificationAccuracy,
@@ -190,7 +190,7 @@ class Evaluation:
 
     def evaluate(  # noqa: C901, PLR0912
         self,
-        vectorstores: list[VectorStore | Callable[[], VectorStore]],
+        vectorstores: list[VectorStoreBase | Callable[[], VectorStoreBase]],
         vectorstore_names: list[str],
         output_file: str | None = None,
         overwrite: bool = False,
@@ -244,13 +244,13 @@ class Evaluation:
             if folder_path and not os.path.exists(folder_path):
                 os.makedirs(folder_path, exist_ok=True)
 
-        # are all in vectorstores either VectorStore instances or callables?
+        # are all in vectorstores either VectorStoreBase instances or callables?
         invalid_items = [
-            (i, vs) for i, vs in enumerate(vectorstores) if not isinstance(vs, VectorStore) and not callable(vs)
+            (i, vs) for i, vs in enumerate(vectorstores) if not isinstance(vs, VectorStoreBase) and not callable(vs)
         ]
         if invalid_items:
             raise ValueError(
-                f"All items in vectorstores must be instances of VectorStore or callables. "
+                f"All items in vectorstores must be instances of VectorStoreBase or callables. "
                 f"Invalid items: {invalid_items}"
             )
 
@@ -334,11 +334,11 @@ class Evaluation:
         return overall_results_df
 
     @pa.check_types
-    def _run_search(self, vectorstore: VectorStore) -> DataFrame[SearchOutputSchema]:
+    def _run_search(self, vectorstore: VectorStoreBase) -> DataFrame[SearchOutputSchema]:
         """Executes a search on the provided vector store using the ground truth data and returns a DataFrame containing the evaluation results.
 
         Args:
-            vectorstore (VectorStore): The vector store instance to perform the search on.
+            vectorstore (VectorStoreBase): The vector store instance to perform the search on.
 
         Returns:
             pd.DataFrame: A DataFrame containing the search results merged with the ground truth data.

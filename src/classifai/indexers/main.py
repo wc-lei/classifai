@@ -61,6 +61,7 @@ from classifai.exceptions import (
 )
 
 from ..vectorisers.base import VectoriserBase
+from .base import RESERVED_META_DATA_COLUMNS, VectorStoreBase
 from .dataclasses import (
     VectorStoreEmbedInput,
     VectorStoreEmbedOutput,
@@ -71,23 +72,6 @@ from .dataclasses import (
 )
 
 _BATCH_SIZE = 128
-
-_RESERVED_META_DATA_COLUMNS = frozenset(
-    {
-        "id",
-        "label",
-        "text",
-        "uuid",
-        "embeddings",
-        "query_id",
-        "query_text",
-        "doc_label",
-        "doc_text",
-        "searched_doc_label",
-        "rank",
-        "score",
-    }
-)
 
 
 def _validate_meta_data(meta_data: dict) -> None:
@@ -105,7 +89,7 @@ def _validate_meta_data(meta_data: dict) -> None:
             "meta_data keys must be strings.",
             context={"meta_data_keys": [repr(key) for key in meta_data]},
         )
-    collisions = sorted(_RESERVED_META_DATA_COLUMNS.intersection(meta_data))
+    collisions = sorted(RESERVED_META_DATA_COLUMNS.intersection(meta_data))
     if collisions:
         raise DataValidationError(
             "meta_data keys must not collide with reserved VectorStore column names.",
@@ -113,7 +97,7 @@ def _validate_meta_data(meta_data: dict) -> None:
         )
 
 
-class VectorStore:
+class VectorStore(VectorStoreBase):
     """Models and creates vector databases from CSV text files.
 
     Converts a knowledgebase (CSV file) to a DataFrame, embeds the text column
@@ -609,14 +593,6 @@ class VectorStore:
                     "cause_message": str(e),
                 },
             ) from e
-
-    def _get_hooks(self, hook_name: str) -> list:
-        """Return hooks registered under ``hook_name`` as a list.
-
-        Does not mutate ``self.hooks`` so concurrent calls are not affected.
-        """
-        hooks = self.hooks.get(hook_name, [])
-        return hooks if isinstance(hooks, list) else [hooks]
 
     def embed(self, query: VectorStoreEmbedInput) -> VectorStoreEmbedOutput:
         """Generates vector embeddings from a `VectorStoreEmbedInput` object.

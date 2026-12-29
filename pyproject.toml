@@ -58,8 +58,14 @@ gcp = [
     "google-genai>=1.68.0",
     "gcsfs>=2026.4.0"
 ]
+openrouter = [
+    "httpx>=0.27.0"
+]
+qdrant = [
+    "qdrant-client>=1.15.0,<2.0.0"
+]
 all = [
-    "classifai[huggingface,fastembed,gcp,ollama]"
+    "classifai[huggingface,fastembed,gcp,ollama,openrouter,qdrant]"
 ]
 
 [tool.ruff]

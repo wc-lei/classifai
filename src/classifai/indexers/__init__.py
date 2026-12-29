@@ -30,6 +30,7 @@ VectorStore Class:
     and post-processing on the output of the search methods.
 """
 
+from .base import VectorStoreBase
 from .dataclasses import (
     VectorStoreEmbedInput,
     VectorStoreEmbedOutput,
@@ -44,12 +45,18 @@ from .hooks import (
     HookBase,
 )
 from .main import VectorStore
+from .qdrant import QdrantVectorStore
+from .qdrant_config import QdrantConfig, QdrantPayloadMapping
 
 __all__ = [
     "CapitalisationStandardisingHook",
     "DeduplicationHook",
     "HookBase",
+    "QdrantConfig",
+    "QdrantPayloadMapping",
+    "QdrantVectorStore",
     "VectorStore",
+    "VectorStoreBase",
     "VectorStoreEmbedInput",
     "VectorStoreEmbedOutput",
     "VectorStoreReverseSearchInput",

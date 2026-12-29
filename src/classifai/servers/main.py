@@ -22,12 +22,12 @@ from fastapi.responses import RedirectResponse
 
 from .. import __version__
 from ..exceptions import ConfigurationError, DataValidationError
+from ..indexers.base import VectorStoreBase
 from ..indexers.dataclasses import (
     VectorStoreEmbedInput,
     VectorStoreReverseSearchInput,
     VectorStoreSearchInput,
 )
-from ..indexers.main import VectorStore
 from .pydantic_models import (
     EmbedRequestSet,
     EmbedResponseBody,
@@ -41,11 +41,11 @@ from .pydantic_models import (
 )
 
 
-def get_router(vector_stores: list[VectorStore], endpoint_names: list[str]) -> APIRouter:
+def get_router(vector_stores: list[VectorStoreBase], endpoint_names: list[str]) -> APIRouter:
     """Create and return a FastAPI APIRouter with search endpoints.
 
     Args:
-        vector_stores (list[VectorStore]): A list of VectorStore objects, each
+        vector_stores (list[VectorStoreBase]): A list of vector store objects, each
             responsible for handling embedding and search operations for a
             specific endpoint.
         endpoint_names (list[str]): Endpoint names corresponding to the vector
@@ -87,15 +87,15 @@ def get_router(vector_stores: list[VectorStore], endpoint_names: list[str]) -> A
         )
 
     for i, vs in enumerate(vector_stores):
-        if not isinstance(vs, VectorStore):
+        if not isinstance(vs, VectorStoreBase):
             raise ConfigurationError(
-                "vector_store must be an instance of the VectorStore class.",
+                "vector_store must be an instance of VectorStoreBase.",
                 context={"index": i, "vector_store_type": type(vs).__name__},
             )
 
     logging.info("Starting ClassifAI Router")
     router = APIRouter()
-    vector_stores_dict: dict[str, VectorStore] = dict(zip(endpoint_names, vector_stores, strict=True))
+    vector_stores_dict: dict[str, VectorStoreBase] = dict(zip(endpoint_names, vector_stores, strict=True))
     make_endpoints(router, vector_stores_dict)
 
     @router.get("/", description="UI accessibility", tags=["docs"])
@@ -111,15 +111,15 @@ def get_router(vector_stores: list[VectorStore], endpoint_names: list[str]) -> A
     return router
 
 
-def get_server(vector_stores: list[VectorStore], endpoint_names: list[str]) -> FastAPI:
+def get_server(vector_stores: list[VectorStoreBase], endpoint_names: list[str]) -> FastAPI:
     """Create and return a FastAPI server with search endpoints.
 
     Args:
-        vector_stores (list[VectorStore]): A list of VectorStore objects, each
+        vector_stores (list[VectorStoreBase]): A list of vector store objects, each
             responsible for handling embedding and search operations for a
             specific endpoint.
         endpoint_names (list[str]): Endpoint names corresponding to the
-            VectorStore instances to expose.
+            vector store instances to expose.
 
     Returns:
         fastapi.FastAPI: A FastAPI server with initialized search endpoints.
@@ -157,7 +157,7 @@ def is_valid_log_level(value: str) -> bool:
 
 
 def run_server(  # noqa: PLR0913
-    vector_stores: list[VectorStore],
+    vector_stores: list[VectorStoreBase],
     endpoint_names: list[str],
     port: int = 8000,
     host_ip: str = "127.0.0.1",
@@ -167,11 +167,11 @@ def run_server(  # noqa: PLR0913
     """Create and run a FastAPI server with search endpoints.
 
     Args:
-        vector_stores (list[VectorStore]): A list of VectorStore objects, each
+        vector_stores (list[VectorStoreBase]): A list of vector store objects, each
             responsible for handling embedding and search operations for a
             specific endpoint.
-        endpoint_names (list[str]): Endpoint names corresponding to the
-            VectorStore instances to expose.
+        endpoint_names (list[str]): Endpoint names corresponding to the vector
+            store instances to expose.
         port (int): The port on which the API server runs. Defaults to 8000.
         host_ip (str): The IP address on which the API server listens.
             Defaults to "127.0.0.1". Note that "127.0.0.1" only accepts
@@ -214,12 +214,15 @@ def _set_demo_defaults(app: FastAPI):
     app.description = "This is a demo of the ClassifAI server module"
 
 
-def make_endpoints(main_router: APIRouter | FastAPI, vector_stores_dict: dict[str, VectorStore]) -> None:
+def make_endpoints(main_router: APIRouter | FastAPI, vector_stores_dict: dict[str, VectorStoreBase]) -> None:
     """Create and register the different endpoints to your app.
+
+    Endpoints are only registered when the backend declares support through
+    ``supports_embed`` and ``supports_reverse_search``.
 
     Args:
         main_router (APIRouter | FastAPI): The FastAPI application instance.
-        vector_stores_dict (dict[str, VectorStore]): The name of the endpoint to be created.
+        vector_stores_dict (dict[str, VectorStoreBase]): The name of the endpoint to be created.
     """
     for name, store in vector_stores_dict.items():
         sub_router = APIRouter(
@@ -229,13 +232,15 @@ def make_endpoints(main_router: APIRouter | FastAPI, vector_stores_dict: dict[st
         logging.info("Registering endpoints for: %s", name)
 
         _create_search_endpoint(sub_router, name, store)
-        _create_embedding_endpoint(sub_router, name, store)
-        _create_reverse_search_endpoint(sub_router, name, store)
+        if getattr(store, "supports_embed", True):
+            _create_embedding_endpoint(sub_router, name, store)
+        if getattr(store, "supports_reverse_search", True):
+            _create_reverse_search_endpoint(sub_router, name, store)
 
         main_router.include_router(sub_router)
 
 
-def _create_embedding_endpoint(router: APIRouter | FastAPI, endpoint_name: str, vector_store: VectorStore) -> None:
+def _create_embedding_endpoint(router: APIRouter | FastAPI, endpoint_name: str, vector_store: VectorStoreBase) -> None:
     """Create and register an `embed` endpoint for a specific `VectorStore`.
 
     Args:
@@ -275,7 +280,7 @@ def _create_embedding_endpoint(router: APIRouter | FastAPI, endpoint_name: str, 
         return formatted_result
 
 
-def _create_search_endpoint(router: APIRouter | FastAPI, endpoint_name: str, vector_store: VectorStore) -> None:
+def _create_search_endpoint(router: APIRouter | FastAPI, endpoint_name: str, vector_store: VectorStoreBase) -> None:
     """Create and register a `search` endpoint for a specific `VectorStore`.
 
     Args:
@@ -328,7 +333,9 @@ def _create_search_endpoint(router: APIRouter | FastAPI, endpoint_name: str, vec
         return formatted_result
 
 
-def _create_reverse_search_endpoint(router: APIRouter | FastAPI, endpoint_name: str, vector_store: VectorStore) -> None:
+def _create_reverse_search_endpoint(
+    router: APIRouter | FastAPI, endpoint_name: str, vector_store: VectorStoreBase
+) -> None:
     """Create and register a `reverse_search` endpoint for a specific vector store.
 
     Args:
