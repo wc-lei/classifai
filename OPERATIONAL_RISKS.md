@@ -36,7 +36,7 @@
 | OPS-18 | Correctness / Evaluation | Evaluation module is explicitly in development and reports only top-1 retrieval metrics | Medium | Medium | P3 |
 | OPS-19 | Availability / Dependency | Qdrant Cloud is the single retrieval dependency for Qdrant-backed stores; no local vector-index fallback exists | Medium | High | P2 |
 | OPS-20 | Security / Secrets | Read-only Qdrant API key and tenant endpoint are loaded from environment/secret configuration; leakage or misconfiguration exposes collection metadata/query access | Medium | High | P1 |
-| OPS-21 | Model / Correctness | Query embedding model/version/task settings requested through OpenRouter must match the 3072-dim vectors created in 2024 | High | High | P1 |
+| OPS-21 | Model / Correctness | Query embedding via OpenRouter (`openai/text-embedding-3-large`) must match the stored Azure OpenAI `text-embedding-3-large` (3072-dim) vectors migrated from Azure AI Search | High | High | P1 |
 | OPS-22 | Data integrity | Qdrant collection payload schema, named-vector names, or dimensions can change independently of ClassifAI | Medium | Medium | P2 |
 | OPS-23 | Privacy / Vendor | OpenRouter embedding API receives raw query text and depends on third-party availability, rate limits, and billing | High | High | P1 |
 
@@ -179,10 +179,10 @@
 
 ### OPS-21 — Query-embedding compatibility with existing 3072-dim vectors (P1)
 
-- **What can happen:** `QdrantVectorStore` embeds query text client-side through the configured `VectoriserBase` (planned: `OpenRouterVectoriser`). If the runtime model/version/provider routing, `task_type`, or preprocessing differs from the model that produced the stored vectors, similarity scores are not comparable and retrieval accuracy can silently degrade.
+- **What can happen:** `QdrantVectorStore` embeds query text client-side through the configured `VectoriserBase` (`OpenRouterVectoriser` with `openai/text-embedding-3-large`). Stored vectors were originally generated with Azure OpenAI `text-embedding-3-large` (3072 dimensions) and migrated from Azure AI Search. If the runtime model/version/provider routing or preprocessing differs from the original Azure OpenAI deployment, similarity scores are not comparable and retrieval accuracy can silently degrade.
 - **Operational impact:** incorrect classifications and evaluation results while the system still returns plausible-looking nearest neighbours; difficult-to-diagnose quality regression.
 - **Existing controls:** embedding model/config is configurable via environment; `QdrantVectorStore` validates embedding dimension against the collection's named-vector size; OpenRouter vectoriser validates response count/shape/dimension and supports optional `OPENROUTER_EMBEDDING_EXTRA_BODY` / dimensions settings.
-- **Required validation:** before go-live, run a known-query calibration test against `combined_embedding` (e.g. woodworking query should return `code = "7523"`) and compare with the historical ingestion configuration; record exact model ID, provider route, task type, and preprocessing. If the compatible model is unavailable, re-embedding the collection is required.
+- **Required validation:** before go-live, run a known-query calibration test against `combined_embedding` (e.g. woodworking query should return `code = "7523"`) and compare with the historical Azure OpenAI extraction configuration; record exact model ID, provider route, dimensions (3072), and preprocessing. If the compatible model/version is unavailable through OpenRouter, pin provider routing (e.g. Azure/EU in-region) or use the original Azure OpenAI deployment directly; otherwise re-embedding the collection is required.
 
 ### OPS-22 — Qdrant collection schema/configuration drift (P2)
 
@@ -193,7 +193,7 @@
 
 ### OPS-23 — OpenRouter embedding service privacy, availability, and cost (P1)
 
-- **What can happen:** `OpenRouterVectoriser` sends raw query text to OpenRouter's embeddings endpoint; the service can be unavailable, rate-limited, change model availability, or incur per-request charges. Query text may contain personal data.
+- **What can happen:** `OpenRouterVectoriser` sends raw query text to OpenRouter's embeddings endpoint (model `openai/text-embedding-3-large`); the service can be unavailable, rate-limited, change model/provider availability, or incur per-request charges. Query text may contain personal data.
 - **Operational impact:** data-protection/compliance exposure, classification outage, unexpected cost, latency.
 - **Existing controls:** API key/base URL/model/dimensions/extra body/header settings are env-configurable; API keys are excluded from repr and redacted from error contexts; response shape/count/dimension validation; HTTP timeout config.
 - **Recommended controls:** complete DPIA/data-protection assessment for OpenRouter usage; verify provider data-retention/region terms; use secret-managed keys with quotas/alerts; configure timeouts/retries/backoff; monitor latency/error rates/cost; restrict query payloads to necessary text; document fallback model/provider or local embedding alternative.

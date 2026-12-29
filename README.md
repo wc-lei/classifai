@@ -234,7 +234,11 @@ Prerequisites:
 
 - A Qdrant collection with vectors compatible with the configured embedding model.
 - A read-only Qdrant API key and the collection name/vector name.
-- OpenRouter API key and the embedding model matching the stored vector space.
+- OpenRouter API key and the matching embedding model. For the `isco08_large`
+  collection the stored vectors were originally produced by Azure OpenAI
+  `text-embedding-3-large` (3072 dimensions) and migrated from Azure AI Search;
+  use `openai/text-embedding-3-large` (3072 dimensions) for query embedding and
+  verify compatibility with a calibration query.
 - Optional extras installed:
 
 ```bash
@@ -252,8 +256,8 @@ or deployment platform). The main settings are:
 | `QDRANT_COLLECTION`, `QDRANT_VECTOR_NAME` | Collection and named vector to search (`isco08_large`, `combined_embedding` by default) |
 | `QDRANT_MAX_N_RESULTS`, `QDRANT_TIMEOUT` | Result cap (default `100`) and request timeout |
 | `QDRANT_LABEL_FIELD`, `QDRANT_TEXT_FIELD`, `QDRANT_METADATA_FIELDS` | Payload mapping (`code`, `combined`, `__id__,title,level` by default) |
-| `OPENROUTER_API_KEY`, `OPENROUTER_BASE_URL`, `OPENROUTER_EMBEDDING_MODEL` | OpenRouter client-side embedding settings |
-| `OPENROUTER_EMBEDDING_PATH`, `OPENROUTER_EMBEDDING_DIMENSIONS`, `OPENROUTER_EMBEDDING_EXTRA_BODY`, `OPENROUTER_EXTRA_HEADERS` | Optional OpenRouter endpoint/request formatting |
+| `OPENROUTER_API_KEY`, `OPENROUTER_BASE_URL`, `OPENROUTER_EMBEDDING_MODEL` | OpenRouter client-side embedding settings (`openai/text-embedding-3-large`; EU routing base URL `https://eu.openrouter.ai/api/v1` is available) |
+| `OPENROUTER_EMBEDDING_PATH`, `OPENROUTER_EMBEDDING_DIMENSIONS`, `OPENROUTER_EMBEDDING_EXTRA_BODY`, `OPENROUTER_EXTRA_HEADERS` | Optional OpenRouter endpoint/request formatting (`OPENROUTER_EMBEDDING_DIMENSIONS=3072` matches this collection; leave extra body blank unless provider routing is required) |
 | `QDRANT_ENDPOINT_NAME` | API path/UI endpoint name (defaults to `QDRANT_COLLECTION`) |
 | `API_HOST`, `API_PORT`, `API_LOG_LEVEL` | Server bind address (default `127.0.0.1:8000`) and log level |
 | `SERVER_MAX_QUERY_LENGTH` | Maximum search query length in the UI and API (default `1000` characters) |
@@ -292,7 +296,10 @@ network access, apply rate/payload limits, and inject all credentials from a sec
 manager. Set `API_HOST=0.0.0.0` only inside a controlled container/network. Before
 go-live, run a calibration query against the collection (for example, a woodworking
 query should return `code = "7523"`) to verify the query embedding matches the stored
-vector space.
+vector space. If you need to call an Azure OpenAI deployment directly rather than
+through OpenRouter, the endpoint URL/auth scheme differs (`/openai/deployments/...`
+and `api-key`/`api-version`); the current `OpenRouterVectoriser` targets the
+OpenAI-compatible OpenRouter `/embeddings` endpoint.
 
 For local CSV/parquet vector stores, [DEMO/general_workflow_serve.py](./DEMO/general_workflow_serve.py)
 remains available as a deployment example.
