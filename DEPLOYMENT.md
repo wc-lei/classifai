@@ -343,7 +343,8 @@ docker compose -f docker-compose.prod.yml down
 
 | Symptom | Check |
 |---|---|
-| `ConfigurationError: OpenRouter embedding model name is required` | `.env` missing or `OPENROUTER_EMBEDDING_MODEL` not set in the container env; verify `docker compose -f docker-compose.prod.yml config` and `docker compose logs` |
+| `ConfigurationError: OpenRouter embedding model name is required` | `.env` missing or `OPENROUTER_EMBEDDING_MODEL` not set in the container env; check `docker inspect <container> --format '{{range .Config.Env}}{{println .}}{{end}}' | cut -d= -f1 \| sort`, verify `.env` is next to the Compose file, then recreate with `docker compose -f docker-compose.prod.yml up -d --force-recreate`; if using `docker run`, add `--env-file .env` |
+|`.env` changes not picked up after restart | Container environment is fixed at creation; use `up -d --force-recreate` / recreate the container |
 | `Qdrant connection failed` / startup failure | `QDRANT_URL`, `QDRANT_API_KEY`, outbound HTTPS, collection name |
 | Dimension mismatch error | `OPENROUTER_EMBEDDING_DIMENSIONS` and model must produce 3072 dims matching `combined_embedding` |
 | Top result is not `7523` for woodworking query | Query embedding model/provider differs from original Azure OpenAI `text-embedding-3-large` space; verify model ID and optionally pin OpenRouter provider routing/EU endpoint |
