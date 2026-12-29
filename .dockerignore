@@ -1,0 +1,36 @@
+# Version control and CI
+.git
+.github
+
+# Local environments and caches
+.venv
+.venv-test
+venv
+__pycache__
+*.py[cod]
+.pytest_cache
+.ruff_cache
+.mypy_cache
+
+# Build artifacts
+build
+dist
+*.egg-info
+
+# Local secrets and environment files (never bake into image)
+.env
+.env.*
+
+# Files not needed to build the Python package
+tests
+DEMO
+docs
+CLAUDE.md
+DEPLOYMENT.md
+OPERATIONAL_RISKS.md
+CONTRIBUTING.md
+CHANGELOG.md
+SECURITY.md
+CODE_OF_CONDUCT.md
+uv.lock
+docker-compose*.yml

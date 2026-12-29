@@ -111,6 +111,15 @@ def get_router(vector_stores: list[VectorStoreBase], endpoint_names: list[str]) 
         """
         return HTMLResponse(render_search_ui(endpoint_names, MAX_QUERY_LENGTH))
 
+    @router.get("/healthz", include_in_schema=False)
+    def healthz() -> dict[str, str]:
+        """Liveness health check endpoint.
+
+        Returns:
+            dict[str, str]: Service health status.
+        """
+        return {"status": "ok"}
+
     return router
 
 
